@@ -43,7 +43,9 @@ everything listed in [RELEASE-1.5.0.md](RELEASE-1.5.0.md).
 Capture output for existing flags is byte-identical to 1.5.0 on the sticky,
 overflow and tall fixtures, with both engines. Playwright remains a regular
 dependency, so CLI users install nothing new; the API path does not load it.
-The extension is unchanged and stays at 1.5.0.
+The extension behaves as in 1.5.0; its version moves to 1.6.0 to match the
+package. `extension/core/overflow.js` only gains read-only `describe()` and
+`metrics()`, which the CLI uses to report the scroller.
 
 ## Install
 
