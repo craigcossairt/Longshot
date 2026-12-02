@@ -83,6 +83,34 @@ describe("allowHosts on a real page", { timeout: 120000 }, () => {
     });
   });
 
+  it("refuses, rather than reporting a load error, when a redirect goes off-host and the load fails", async () => {
+    await withPage(async (page) => {
+      // Port 1 refuses connections, so goto itself rejects after the off-list hop.
+      const url = server.url("app.test", `/redirect?to=${encodeURIComponent("http://evil.test:1/")}`);
+      await assert.rejects(captureOnPage(page, { url, allowHosts: ["app.test"] }), refused("during a redirect"));
+    });
+  });
+
+  it("refuses, rather than reporting the wait error, when a wait fails after the page left the list", async () => {
+    await withPage(async (page) => {
+      // A wait that fails because the page went elsewhere, made deterministic.
+      const wrapped = new Proxy(page, {
+        get(target, key) {
+          if (key === "waitForSelector") {
+            return async () => {
+              await target.goto(server.url("evil.test", "/fixtures/sticky.html"));
+              throw new Error("Timeout waiting for selector");
+            };
+          }
+          const value = target[key];
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+      const url = server.url("app.test", "/fixtures/sticky.html");
+      await assert.rejects(captureOnPage(wrapped, { url, allowHosts: ["app.test"], wait: ["#never"] }), refused("while waiting"));
+    });
+  });
+
   it("refuses when the page navigates off-host while waiting", async () => {
     await withPage(async (page) => {
       const target = server.url("evil.test", "/fixtures/sticky.html");

@@ -79,7 +79,10 @@ What `captureOnPage(page, options)` promises:
 - It never launches a browser, never closes the page, context or browser, and
   never navigates unless you pass `url`.
 - It never changes the viewport unless you pass `viewport` or
-  `engine: "grow"`; either way the original size is restored.
+  `engine: "grow"`; either way the original size is restored. Playwright
+  resets an emulated `screen` size whenever the viewport changes, so on a
+  page whose screen differs from its viewport those options are refused
+  (code 2) rather than leaving the screen changed.
 - Scroll positions (the window and every scrollable element, including ones
   inside open shadow roots and ones the page adds while Longshot waits), its
   injected stylesheet, hidden elements and its page globals are restored on
@@ -146,7 +149,9 @@ to the pane. Two other choices:
   at `--grow-max` (default 8192 CSS px) with a warning in `warnings` and on
   stderr; the capture is then shorter than the content. Only the height
   grows: content wider than the viewport or pane is cut off, with a warning.
-  Pages using `viewport: null` cannot be grown.
+  Longshot picks the pane without scrolling it, but a pane that was scrolled
+  down returns to its top as it grows to fit. Pages using `viewport: null`
+  cannot be grown.
 
 ## Waiting for client-drawn content
 
@@ -154,7 +159,8 @@ to the pane. Two other choices:
 selector to wait for. `--wait-stable <ms>` then requires that fonts are ready
 and that neither the DOM (including open shadow roots) nor any scroller's
 size has changed for that long.
-The whole quiet period must fit inside `--wait-timeout` (default 30000 ms).
+The whole quiet period must fit inside `--wait-timeout` (default 30000 ms,
+at most 2147478647).
 If it does not, the command exits 6 and writes nothing, rather than
 capturing a half-drawn page.
 Choose a window longer than the page's longest quiet gap before it starts
@@ -179,8 +185,10 @@ port is opened, so no other local process can attach to the session.
 - The file is read once by Longshot and handed to Playwright as an object. Its
   contents are never printed, logged, or written to the verdict. Errors name
   only the problem (missing, not JSON, wrong shape, rejected by the browser).
-- An unreadable or malformed file stops the command with exit 2 before a
-  browser starts. It never falls back to a signed-out capture.
+- A missing, unreadable or malformed file stops the command with exit 2
+  before a browser starts. Cookies or origins the browser refuses are only
+  found when the context is created, after launch; that also stops the
+  command. Neither case falls back to a signed-out capture.
 - It cannot be combined with `--cdp`.
 - The file is a credential. Keep it out of version control, delete it when
   done, and restrict who can read it.
@@ -238,7 +246,10 @@ does not restrict URLs to loopback.
 
 ## Privacy
 
-The CLI is offline except for the `--url` you pass and an optional CDP connection. Captures are not uploaded. There is no telemetry; the API sends nothing anywhere either.
+Longshot does not upload captures and has no telemetry; neither the CLI nor
+the API sends anything anywhere on its own. The browser it drives still makes
+the requests any page load makes: the `--url` you pass, its redirects and
+subresources, and an optional CDP connection.
 
 ## Byte budget
 

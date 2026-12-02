@@ -1,7 +1,7 @@
 // Public API: import { captureOnPage } from "@craigcossairt/longshot".
 // Works on a Playwright Page the caller already holds (for example, one that
 // has signed in). This module and its imports never load playwright.
-import { EXIT, GROW_MAX_DEFAULT, WAIT_TIMEOUT_DEFAULT, validHideSelector } from "./args.mjs";
+import { EXIT, GROW_MAX_DEFAULT, WAIT_TIMEOUT_DEFAULT, WAIT_TIMEOUT_MAX, validHideSelector } from "./args.mjs";
 import { normalizeAllowHosts } from "./host-guard.mjs";
 import { capturePage, captureError, settingsFromOptions } from "./page-capture.mjs";
 import { buildVerdict, compareVerdict, parseBaseline } from "./verdict.mjs";
@@ -27,6 +27,8 @@ function normalizeOptions(input) {
   const fullPage = !(o.selector || o.region) && o.fullPage !== false;
   const engine = o.engine ?? "tiled";
   if (!ENGINES.has(engine)) throw captureError("engine must be tiled, native, or grow", EXIT.ARGS);
+  if (engine === "grow" && !fullPage) throw captureError("engine grow needs a full-page capture", EXIT.ARGS);
+  if (o.growMax != null && engine !== "grow") throw captureError("growMax applies only to engine grow", EXIT.ARGS);
   const format = o.format ?? "png";
   if (!FORMATS.has(format)) throw captureError("format must be png, jpeg, webp, avif, or pdf", EXIT.ARGS);
   if (o.colorScheme != null && o.colorScheme !== "light" && o.colorScheme !== "dark") {
@@ -56,6 +58,9 @@ function normalizeOptions(input) {
     const { x, y, w, h } = o.region;
     if (![x, y, w, h].every(Number.isFinite) || w <= 0 || h <= 0) throw captureError("region must be { x, y, w, h }", EXIT.ARGS);
   }
+  if (o.waitTimeout != null && o.waitTimeout > WAIT_TIMEOUT_MAX) {
+    throw captureError(`waitTimeout must be at most ${WAIT_TIMEOUT_MAX}`, EXIT.ARGS);
+  }
   if (o.maxBytes != null && !(Number.isFinite(o.maxBytes) && o.maxBytes > 0)) {
     throw captureError("maxBytes must be a positive number", EXIT.ARGS);
   }
@@ -63,14 +68,15 @@ function normalizeOptions(input) {
     url: o.url ?? null,
     fullPage,
     selector: o.selector ?? null,
-    region: o.region ?? null,
+    // Copied, so a caller changing its objects while the call is queued cannot change this capture.
+    region: o.region == null ? null : { x: o.region.x, y: o.region.y, w: o.region.w, h: o.region.h },
     engine,
     overflow: o.overflow !== false,
     format,
     maxBytes: o.maxBytes ?? 0,
     out: o.out ?? null,
     baseline: o.baseline ?? null,
-    wait: o.wait ?? null,
+    wait: o.wait == null ? null : Array.isArray(o.wait) ? [...o.wait] : o.wait,
     waitStable: positiveInt(o.waitStable, "waitStable") ?? 0,
     waitTimeout: positiveInt(o.waitTimeout, "waitTimeout") ?? WAIT_TIMEOUT_DEFAULT,
     colorScheme: o.colorScheme ?? null,
@@ -79,7 +85,7 @@ function normalizeOptions(input) {
     allowHosts,
     wholeShell: Boolean(o.wholeShell),
     growMax: positiveInt(o.growMax, "growMax") ?? GROW_MAX_DEFAULT,
-    setViewport: o.viewport ?? null,
+    setViewport: o.viewport == null ? null : { width: o.viewport.width, height: o.viewport.height },
   };
 }
 

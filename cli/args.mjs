@@ -13,6 +13,8 @@ export const EXIT = {
 
 export const GROW_MAX_DEFAULT = 8192;
 export const WAIT_TIMEOUT_DEFAULT = 30000;
+// Node timers overflow above 2^31-1 ms, and the wait keeps a 5 s backstop past the limit.
+export const WAIT_TIMEOUT_MAX = 2147483647 - 5000;
 
 // A hide selector goes into a stylesheet as `<selector> { display: none }`.
 // Characters that could close the rule or open a comment are refused.
@@ -151,7 +153,10 @@ export function parseArgs(argv) {
         const n = Number(value);
         if (!Number.isInteger(n) || n <= 0) return fail(`--${key} must be a positive whole number`);
         if (key === "wait-stable") options.waitStable = n;
-        else if (key === "wait-timeout") options.waitTimeout = n;
+        else if (key === "wait-timeout") {
+          if (n > WAIT_TIMEOUT_MAX) return fail(`--wait-timeout must be at most ${WAIT_TIMEOUT_MAX}`);
+          options.waitTimeout = n;
+        }
         else {
           options.growMax = n;
           growMaxSet = true;

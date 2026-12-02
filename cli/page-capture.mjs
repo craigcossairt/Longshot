@@ -705,6 +705,19 @@ async function nativeFullPage(page, settings) {
   return { encoded, dim, tiles: shots.length, scroller };
 }
 
+// Playwright's setViewportSize also sets the emulated screen to the new size,
+// and restoring the viewport cannot bring back a separate screen size. Refuse
+// to resize a page whose screen was emulated apart from its viewport.
+async function assertResizable(page, viewport, what) {
+  const screen = await page.evaluate(() => ({ width: globalThis.screen.width, height: globalThis.screen.height }));
+  if (screen.width !== viewport.width || screen.height !== viewport.height) {
+    throw captureError(
+      `${what} would reset this page's emulated ${screen.width}x${screen.height} screen to the viewport size; leave the viewport as it is or drop the screen emulation`,
+      EXIT.ARGS,
+    );
+  }
+}
+
 // Single-shot capture for pages that redraw when scrolled: enlarge the
 // viewport until neither the document nor the chosen pane hides anything.
 async function growFullPage(page, settings, options, state) {
@@ -712,11 +725,13 @@ async function growFullPage(page, settings, options, state) {
   if (!original) {
     throw captureError("engine grow needs a page with a fixed viewport; this page has viewport: null and cannot be resized and restored", EXIT.ARGS);
   }
+  await assertResizable(page, original, "engine grow");
   const cap = options.growMax || GROW_MAX_DEFAULT;
-  const dim0 = await measure(page);
+  // Choose the pane without scrolling it: grow exists for pages that redraw on scroll.
   const overflow =
-    options.overflow !== false ? await page.evaluate(() => globalThis.__longshotOverflow?.find() || null) : null;
-  const scroller = await describeOverflow(page, overflow, dim0);
+    options.overflow !== false
+      ? await page.evaluate(() => globalThis.__longshotOverflow?.find({ keepScroll: true }) || null)
+      : null;
   const hiddenNow = () => page.evaluate(() => {
     const root = document.documentElement;
     const doc = Math.max(root.scrollHeight, document.body?.scrollHeight || 0) - innerHeight;
@@ -758,6 +773,8 @@ async function growFullPage(page, settings, options, state) {
   }
   const buf = await page.screenshot({ type: "png", fullPage: false, animations: "disabled" });
   const dim = await measure(page);
+  // Report the scroller as captured, at the grown size.
+  const scroller = await describeOverflow(page, overflow, dim);
   return { encoded: await reencodePng(page, buf, settings), dim, tiles: 1, scroller, warnings };
 }
 
@@ -984,20 +1001,34 @@ async function capturePageNow(page, options, settings) {
     if (options.setViewport) {
       const original = page.viewportSize();
       if (!original) throw captureError("viewport cannot be set and restored on a page with viewport: null", EXIT.ARGS);
+      await assertResizable(page, original, "viewport");
       state.viewport = original;
       await page.setViewportSize({ width: options.setViewport.width, height: options.setViewport.height });
     }
     if (options.url) {
       assertUrlAllowed(options.url, allow, "before navigation");
       log(`Opening ${options.url}`);
-      const response = await page.goto(options.url, { waitUntil: "domcontentloaded", timeout: 60000 });
+      let response;
+      try {
+        response = await page.goto(options.url, { waitUntil: "domcontentloaded", timeout: 60000 });
+      } catch (error) {
+        // A redirect off the list can make the load fail; report the refusal, not the symptom.
+        assertStayedOnList("during a redirect");
+        throw error;
+      }
       if (allow) {
         for (const hop of redirectChain(response)) assertUrlAllowed(hop, allow, "during a redirect");
         assertUrlAllowed(page.url(), allow, "after navigation");
       }
       await saveScroll();
     }
-    await runWaits(page, options, log);
+    try {
+      await runWaits(page, options, log);
+    } catch (error) {
+      // A wait that fails because the page went elsewhere is a host refusal.
+      assertStayedOnList("while waiting (the page navigated off the list)");
+      throw error;
+    }
     if (allow) {
       assertStayedOnList("while waiting (the page navigated off the list)");
       assertUrlAllowed(page.url(), allow, "after waiting");

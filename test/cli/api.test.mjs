@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import * as nodeModule from "node:module";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -101,7 +102,8 @@ describe("public API surface", () => {
     assert.equal(EXIT.HOST, 7);
   });
 
-  it("does not load playwright on the API path", () => {
+  // module.registerHooks arrived in Node 22.15; older 22.x releases skip this check.
+  it("does not load playwright on the API path", { skip: typeof nodeModule.registerHooks !== "function" && "needs module.registerHooks (Node 22.15+)" }, () => {
     const script = `
       import { registerHooks } from "node:module";
       registerHooks({
@@ -135,7 +137,7 @@ describe("public API surface", () => {
           return typeof v === "function" ? (...args) => { calls.push(k); return v.apply(t, args); } : v;
         },
       });
-      for (const options of [{ hide: ["x{}"] }, { allowHosts: ["https://x.test"] }, { allowHosts: [] }, { engine: "warp" }, { format: "bmp" }, { colorScheme: "sepia" }, { waitStable: -1 }]) {
+      for (const options of [{ hide: ["x{}"] }, { allowHosts: ["https://x.test"] }, { allowHosts: [] }, { engine: "warp" }, { format: "bmp" }, { colorScheme: "sepia" }, { waitStable: -1 }, { engine: "grow", fullPage: false }, { engine: "grow", selector: "body" }, { growMax: 4000 }, { engine: "native", growMax: 4000 }, { waitTimeout: 2147483647 }]) {
         await assert.rejects(captureOnPage(spy, options), (error) => error.code === EXIT.ARGS, JSON.stringify(options));
       }
       assert.deepEqual(calls.filter((k) => ["evaluate", "screenshot", "goto", "emulateMedia", "setViewportSize"].includes(k)), []);
@@ -146,6 +148,37 @@ describe("public API surface", () => {
 });
 
 describe("captureOnPage on a page the caller owns", { timeout: 240000 }, () => {
+  it("copies the caller's option objects, so changing them later cannot change the capture", async () => {
+    const { context, page } = await openPage(fixture("sticky.html"));
+    try {
+      const viewport = { width: 640, height: 480 };
+      const region = { x: 0, y: 0, w: 100, h: 50 };
+      const first = captureOnPage(page, { viewport, fullPage: false });
+      const second = captureOnPage(page, { region });
+      viewport.width = 400;
+      region.w = 30;
+      assert.equal((await first).width, 640);
+      assert.equal((await second).width, 100);
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("refuses to resize a page whose screen is emulated apart from its viewport", async () => {
+    const context = await browser.newContext({ viewport: { width: 800, height: 600 }, screen: { width: 1440, height: 900 } });
+    try {
+      const page = await context.newPage();
+      await page.goto(fixture("app-shell.html"));
+      for (const options of [{ engine: "grow" }, { viewport: { width: 640, height: 480 } }]) {
+        await assert.rejects(captureOnPage(page, options), (error) => error.code === EXIT.ARGS && /screen/.test(error.message), JSON.stringify(options));
+      }
+      assert.deepEqual(await page.evaluate(() => [screen.width, screen.height]), [1440, 900]);
+      assert.ok((await captureOnPage(page, { fullPage: false })).bytes > 0, "captures that keep the viewport still work");
+    } finally {
+      await context.close();
+    }
+  });
+
   it("follows the inner pane, reports it, and leaves the page as it found it", async () => {
     const { context, page } = await openPage(fixture("app-shell.html"));
     try {
@@ -474,8 +507,30 @@ describe("app shells with an inner pane", { timeout: 240000 }, () => {
       assert.equal(result.engine, "grow");
       assert.equal(result.tiles, 1);
       assert.deepEqual(result.warnings, []);
-      assert.deepEqual(result.scroller, { kind: "pane", element: "main#pane", scrollHeight: 2100, clientHeight: 552 });
+      // Measured at the grown size the screenshot was taken at.
+      assert.deepEqual(result.scroller, { kind: "pane", element: "main#pane", scrollHeight: 2100, clientHeight: 2100 });
       assert.deepEqual(page.viewportSize(), { width: 800, height: 600 });
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("picks the grow pane without scrolling it", async () => {
+    const { context, page } = await openPage();
+    try {
+      await page.setContent(`<body style="margin:0;height:100vh;overflow:hidden">
+        <main id="pane" style="height:100vh;overflow:auto"><div style="width:2000px;height:1500px;background:rgb(52,86,171)"></div></main></body>`);
+      await page.evaluate(async () => {
+        const pane = document.getElementById("pane");
+        pane.scrollLeft = 120;
+        // Let the scroll event from this setup fire before counting.
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        globalThis.scrolls = 0;
+        pane.addEventListener("scroll", () => globalThis.scrolls++);
+      });
+      const result = await captureOnPage(page, { engine: "grow" });
+      assert.equal(result.scroller.element, "main#pane");
+      assert.deepEqual(await page.evaluate(() => [globalThis.scrolls, document.getElementById("pane").scrollLeft]), [0, 120]);
     } finally {
       await context.close();
     }

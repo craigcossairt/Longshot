@@ -45,6 +45,8 @@ describe("parseArgs (1.6 flags)", () => {
     rejects(["--wait-stable", "0"]);
     rejects(["--wait-stable", "1.5"]);
     rejects(["--wait-timeout", "soon"]);
+    rejects(["--wait-timeout", "2147483647"], /at most/);
+    assert.equal(parse("--wait-timeout", "2147478647").options.waitTimeout, 2147478647);
   });
 
   it("parses color scheme and reduced motion", () => {

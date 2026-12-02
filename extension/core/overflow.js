@@ -149,7 +149,8 @@ export function bindOverflowCapture(policy) {
     return best;
   }
 
-  function find() {
+  // keepScroll picks the scroller without moving it (used by the CLI's grow engine).
+  function find({ keepScroll = false } = {}) {
     scrollGeneration += 1;
     el = null;
     orig = null;
@@ -167,8 +168,10 @@ export function bindOverflowCapture(policy) {
       el = target;
       kind = "modal";
       orig = { x: el.scrollLeft, y: el.scrollTop };
-      el.scrollLeft = 0;
-      el.scrollTop = 0;
+      if (!keepScroll) {
+        el.scrollLeft = 0;
+        el.scrollTop = 0;
+      }
       const fits = el.scrollHeight <= el.clientHeight && el.scrollWidth <= el.clientWidth;
       return {
         kind: "modal",
@@ -225,13 +228,15 @@ export function bindOverflowCapture(policy) {
     el = best;
     kind = "pane";
     orig = { x: el.scrollLeft, y: el.scrollTop };
-    try {
-      el.scrollIntoView({ block: "nearest", inline: "nearest" });
-    } catch {
-      /* ignore */
+    if (!keepScroll) {
+      try {
+        el.scrollIntoView({ block: "nearest", inline: "nearest" });
+      } catch {
+        /* ignore */
+      }
+      el.scrollLeft = 0;
+      el.scrollTop = 0;
     }
-    el.scrollLeft = 0;
-    el.scrollTop = 0;
     return {
       scrollLeft: el.scrollLeft,
       scrollTop: el.scrollTop,
@@ -298,7 +303,8 @@ export function bindOverflowCapture(policy) {
   function label(node) {
     const esc = globalThis.CSS?.escape || ((s) => String(s).replace(/[^\w-]/g, "\\$&"));
     let text = node.tagName.toLowerCase();
-    if (node.id) text += `#${esc(node.id)}`;
+    // An id names the element on its own; classes are only a fallback.
+    if (node.id) return `${text}#${esc(node.id)}`;
     const classes = typeof node.className === "string" ? node.className.trim().split(/\s+/).filter(Boolean) : [];
     for (const name of classes.slice(0, 2)) text += `.${esc(name)}`;
     return text;
