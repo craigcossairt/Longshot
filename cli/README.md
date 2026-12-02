@@ -144,14 +144,16 @@ to the pane. Two other choices:
   pane hides anything, then takes one screenshot. Nothing scrolls, so charts
   that replay an entrance animation on scroll are captured drawn. Growth stops
   at `--grow-max` (default 8192 CSS px) with a warning in `warnings` and on
-  stderr; the capture is then shorter than the content. Pages using
-  `viewport: null` cannot be grown.
+  stderr; the capture is then shorter than the content. Only the height
+  grows: content wider than the viewport or pane is cut off, with a warning.
+  Pages using `viewport: null` cannot be grown.
 
 ## Waiting for client-drawn content
 
 `--wait` is repeatable and runs in order: each value is a delay in ms or a
 selector to wait for. `--wait-stable <ms>` then requires that fonts are ready
-and that neither the DOM nor any scroller's size has changed for that long.
+and that neither the DOM (including open shadow roots) nor any scroller's
+size has changed for that long.
 The whole quiet period must fit inside `--wait-timeout` (default 30000 ms).
 If it does not, the command exits 6 and writes nothing, rather than
 capturing a half-drawn page.

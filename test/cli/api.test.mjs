@@ -302,6 +302,26 @@ describe("waiting for client-drawn content", { timeout: 240000 }, () => {
     }
   });
 
+  it("waits for a fixed-size web component that keeps changing inside its shadow root", async () => {
+    const { context, page } = await openPage();
+    try {
+      // Text in a fixed-size component changes every 100ms for 1.5s, then stops.
+      await page.setContent(`<div id="host" style="width:200px;height:40px;overflow:hidden"></div><script>
+        const label = document.createElement("span");
+        document.getElementById("host").attachShadow({ mode: "open" }).appendChild(label);
+        const started = performance.now();
+        const tick = setInterval(() => {
+          label.textContent = String(Math.round(performance.now()));
+          if (performance.now() - started > 1500) { clearInterval(tick); window.componentDone = true; }
+        }, 100);
+      </script>`);
+      await captureOnPage(page, { fullPage: false, waitStable: 500, waitTimeout: 10000 });
+      assert.equal(await page.evaluate(() => window.componentDone === true), true, "captured only after the component stopped");
+    } finally {
+      await context.close();
+    }
+  });
+
   it("waits for the chart with waitStable", async () => {
     const { context, page } = await openPage(fixture("chart-late.html"));
     try {
@@ -456,6 +476,18 @@ describe("app shells with an inner pane", { timeout: 240000 }, () => {
       assert.deepEqual(result.warnings, []);
       assert.deepEqual(result.scroller, { kind: "pane", element: "main#pane", scrollHeight: 2100, clientHeight: 552 });
       assert.deepEqual(page.viewportSize(), { width: 800, height: 600 });
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("warns when grow leaves content off to the side", async () => {
+    const { context, page } = await openPage();
+    try {
+      await page.setContent(`<body style="margin:0"><div style="width:3000px;height:200px;background:rgb(52,86,171)"></div></body>`);
+      const result = await captureOnPage(page, { engine: "grow" });
+      assert.equal(result.width, 800);
+      assert.ok(result.warnings.some((w) => /to the side is not captured/.test(w)), JSON.stringify(result.warnings));
     } finally {
       await context.close();
     }

@@ -164,14 +164,33 @@ async function settleInPage(page, quietMs, timeoutMs, token) {
         return { ok: false, why: "fonts were not ready" };
       }
     }
+    let last = performance.now();
+    const observer = new MutationObserver(() => {
+      last = performance.now();
+    });
+    const watch = { subtree: true, childList: true, attributes: true, characterData: true };
+    observer.observe(document, watch);
+    // A document observer does not see inside shadow roots, so each open one
+    // is observed as it is found, and its scrollers are tracked too.
+    const watchedRoots = new WeakSet();
     let scrollers = [];
     let refreshed = -Infinity;
     const findScrollers = () => {
       scrollers = [];
-      for (const node of document.querySelectorAll("*")) {
-        const style = getComputedStyle(node);
-        if (/(auto|scroll|overlay)/.test(style.overflowY + style.overflowX)) scrollers.push(node);
-      }
+      const visit = (root) => {
+        for (const node of root.querySelectorAll("*")) {
+          const style = getComputedStyle(node);
+          if (/(auto|scroll|overlay)/.test(style.overflowY + style.overflowX)) scrollers.push(node);
+          if (node.shadowRoot) {
+            if (!watchedRoots.has(node.shadowRoot)) {
+              watchedRoots.add(node.shadowRoot);
+              observer.observe(node.shadowRoot, watch);
+            }
+            visit(node.shadowRoot);
+          }
+        }
+      };
+      visit(document);
     };
     const signature = (now) => {
       if (now - refreshed > 500) {
@@ -183,11 +202,6 @@ async function settleInPage(page, quietMs, timeoutMs, token) {
       for (const node of scrollers) parts.push(node.scrollWidth, node.scrollHeight, node.clientWidth, node.clientHeight);
       return parts.join(",");
     };
-    let last = performance.now();
-    const observer = new MutationObserver(() => {
-      last = performance.now();
-    });
-    observer.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
     try {
       let previous = signature(performance.now());
       for (;;) {
@@ -728,6 +742,19 @@ async function growFullPage(page, settings, options, state) {
     settings.log(`Warning: ${message}`);
   } else {
     settings.log(`Grew viewport to ${height}px`);
+  }
+  // grow only adds height; say so when content also runs off to the side.
+  const wide = await page.evaluate(() => {
+    const root = document.documentElement;
+    const doc = Math.max(root.scrollWidth, document.body?.scrollWidth || 0) - root.clientWidth;
+    const m = globalThis.__longshotOverflow?.metrics();
+    const pane = m ? m.scrollWidth - m.clientWidth : 0;
+    return Math.max(0, doc, pane);
+  });
+  if (wide > 1) {
+    const message = `engine grow keeps the viewport width; ${wide}px of content to the side is not captured`;
+    warnings.push(message);
+    settings.log(`Warning: ${message}`);
   }
   const buf = await page.screenshot({ type: "png", fullPage: false, animations: "disabled" });
   const dim = await measure(page);
