@@ -152,7 +152,9 @@ describe("public API surface", () => {
           return typeof v === "function" ? (...args) => { calls.push(k); return v.apply(t, args); } : v;
         },
       });
-      for (const options of [{ hide: ["x{}"] }, { allowHosts: ["https://x.test"] }, { allowHosts: [] }, { engine: "warp" }, { format: "bmp" }, { colorScheme: "sepia" }, { waitStable: -1 }, { engine: "grow", fullPage: false }, { engine: "grow", selector: "body" }, { growMax: 4000 }, { engine: "native", growMax: 4000 }, { waitTimeout: 2147483647 }]) {
+      for (const options of [{ hide: ["x{}"] }, { allowHosts: ["https://x.test"] }, { allowHosts: [] }, { engine: "warp" }, { format: "bmp" }, { colorScheme: "sepia" }, { waitStable: -1 }, { engine: "grow", fullPage: false }, { engine: "grow", selector: "body" }, { growMax: 4000 }, { engine: "native", growMax: 4000 }, { waitTimeout: 2147483647 },
+        { growMinHidden: 1 }, { engine: "grow", growMinHidden: 0 }, { engine: "grow", growMinHidden: 1.5 },
+        { beforeScreenshot: () => {} }, { engine: "native", beforeScreenshot: () => {} }, { engine: "grow", beforeScreenshot: "wait" }]) {
         await assert.rejects(captureOnPage(spy, options), (error) => error.code === EXIT.ARGS, JSON.stringify(options));
       }
       assert.deepEqual(calls.filter((k) => ["evaluate", "screenshot", "goto", "emulateMedia", "setViewportSize"].includes(k)), []);
@@ -690,6 +692,179 @@ describe("app shells with an inner pane", { timeout: 240000 }, () => {
       assert.equal(first.path, out);
       assert.notEqual(second.path, out);
       assert.deepEqual(readFileSync(first.path), first.buffer);
+    } finally {
+      await context.close();
+    }
+  });
+});
+
+// grow-shell.html at 1440x900: a 56px top bar, a 240px nav rail and an 844px
+// pane whose content is ?hide=<px> taller than the pane, ending in a 30px band.
+describe("engine grow on an app shell at 1440x900", { timeout: 240000 }, () => {
+  const DESKTOP = { width: 1440, height: 900 };
+  const shell = (query) => openPage(fixture("grow-shell.html", query), DESKTOP);
+  const PENDING = MAGENTA;
+
+  // Records the order of viewport changes, screenshots and hook calls.
+  function recorder(page, events) {
+    return new Proxy(page, {
+      get: (target, key) => {
+        const value = target[key];
+        if (typeof value !== "function") return value;
+        if (key === "setViewportSize") return (size) => { events.push(["resize", size.height]); return value.call(target, size); };
+        if (key === "screenshot") return (...args) => { events.push(["screenshot", target.viewportSize().height]); return value.apply(target, args); };
+        return value.bind(target);
+      },
+    });
+  }
+
+  it("leaves a pane hiding 30px alone by default", async () => {
+    const { context, page } = await shell("?hide=30");
+    try {
+      const result = await captureOnPage(page, { engine: "grow", growMax: 16000 });
+      assert.deepEqual([result.width, result.height], [1440, 900]);
+      const png = decodePng(result.buffer);
+      assert.ok(near(pixel(png, 800, 895), BLUE), `the end band is cut off ${pixel(png, 800, 895)}`);
+      assert.deepEqual(result.warnings, []);
+      assert.deepEqual(page.viewportSize(), DESKTOP);
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("grows a pane hiding 30px with growMinHidden, through a duck-typed page", async () => {
+    const { context, page } = await shell("?hide=30");
+    try {
+      const result = await captureOnPage(foreign(page), { engine: "grow", growMax: 16000, growMinHidden: 1 });
+      assert.deepEqual([result.width, result.height], [1440, 930]);
+      const png = decodePng(result.buffer);
+      assert.ok(near(pixel(png, 800, 880), BLUE), `content ${pixel(png, 800, 880)}`);
+      assert.ok(near(pixel(png, 800, 915), GREEN_END), `the end band is captured ${pixel(png, 800, 915)}`);
+      assert.equal(result.scroller.element, "main#pane");
+      assert.deepEqual(result.warnings, []);
+      assert.deepEqual(page.viewportSize(), DESKTOP);
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("stops and captures at the original size when a fixed-height pane does not follow the window", async () => {
+    const { context, page } = await shell("?pane=fixed&hide=1200");
+    try {
+      const events = [];
+      const result = await captureOnPage(recorder(page, events), { engine: "grow", growMax: 16000 });
+      assert.deepEqual([result.width, result.height], [1440, 900]);
+      // One step to 900 + 1200 showed nothing more, so it went straight back.
+      assert.deepEqual(events.slice(0, 3), [["resize", 2100], ["resize", 900], ["screenshot", 900]]);
+      assert.equal(result.warnings.length, 1, JSON.stringify(result.warnings));
+      assert.match(result.warnings[0], /scrolling pane did not follow the window/);
+      assert.match(result.warnings[0], /1200px still hidden at 2100px/);
+      assert.match(result.warnings[0], /captured at the original 1440x900/);
+      assert.deepEqual(page.viewportSize(), DESKTOP);
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("runs beforeScreenshot once, after the last grow and before the screenshot", async () => {
+    const { context, page } = await shell("?hide=600");
+    try {
+      const events = [];
+      const wrapped = recorder(page, events);
+      const calls = [];
+      const result = await captureOnPage(wrapped, {
+        engine: "grow",
+        growMax: 16000,
+        beforeScreenshot: async (hookPage, info) => {
+          calls.push({ samePage: hookPage === wrapped, info, viewport: page.viewportSize() });
+          events.push(["hook"]);
+        },
+      });
+      assert.equal(calls.length, 1);
+      assert.deepEqual(calls[0], {
+        samePage: true,
+        info: { width: 1440, height: 1500, original: { width: 1440, height: 900 }, hidden: 0 },
+        viewport: { width: 1440, height: 1500 },
+      });
+      assert.deepEqual(events.slice(0, 3), [["resize", 1500], ["hook"], ["screenshot", 1500]]);
+      assert.equal(result.height, 1500);
+      assert.deepEqual(page.viewportSize(), DESKTOP);
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("captures what the hook waited for at the grown size", async () => {
+    const { context, page } = await shell("?hide=600&draw=1000");
+    try {
+      // Control: without a hook the content is still redrawing when shot.
+      const plain = decodePng((await captureOnPage(page, { engine: "grow" })).buffer);
+      assert.ok(near(pixel(plain, 800, 400), PENDING), `control shows the redraw pending ${pixel(plain, 800, 400)}`);
+      const result = await captureOnPage(page, {
+        engine: "grow",
+        beforeScreenshot: (p) => p.waitForFunction(() => document.body.dataset.drawn === String(innerHeight)),
+      });
+      const png = decodePng(result.buffer);
+      assert.equal(result.height, 1500);
+      assert.ok(near(pixel(png, 800, 400), BLUE), `drawn at the grown size ${pixel(png, 800, 400)}`);
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("passes an error from beforeScreenshot through unchanged and restores the page", async () => {
+    const { context, page } = await shell("?hide=600");
+    try {
+      const before = await pageState(page);
+      // A plain function that throws, and an async one that rejects.
+      for (const rejects of [false, true]) {
+        const refusal = new Error("something unwanted is on screen");
+        let seen;
+        await assert.rejects(
+          captureOnPage(foreign(page), {
+            engine: "grow",
+            beforeScreenshot: rejects
+              ? async (p) => {
+                seen = p.viewportSize();
+                await new Promise((r) => setTimeout(r, 10));
+                throw refusal;
+              }
+              : (p) => {
+                seen = p.viewportSize();
+                throw refusal;
+              },
+          }),
+          (error) => error === refusal,
+          rejects ? "async rejection" : "synchronous throw",
+        );
+        assert.deepEqual(seen, { width: 1440, height: 1500 }, "the hook ran at the grown size");
+        assert.deepEqual(page.viewportSize(), DESKTOP);
+        assert.deepEqual(await pageState(page), before);
+      }
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("grows again when the page gets taller during the hook", async () => {
+    const { context, page } = await shell("?hide=600");
+    try {
+      let calls = 0;
+      const result = await captureOnPage(page, {
+        engine: "grow",
+        beforeScreenshot: (p) => {
+          calls++;
+          return p.evaluate(() => {
+            const content = document.getElementById("content");
+            content.style.height = content.offsetHeight + 400 + "px";
+          });
+        },
+      });
+      assert.equal(calls, 1);
+      assert.equal(result.height, 1900);
+      assert.deepEqual(result.warnings, []);
+      assert.ok(near(pixel(decodePng(result.buffer), 800, 1885), GREEN_END), "the added rows are captured");
+      assert.deepEqual(page.viewportSize(), DESKTOP);
     } finally {
       await context.close();
     }

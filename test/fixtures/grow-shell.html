@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Grow shell fixture</title>
+    <!--
+      An app shell for engine grow: a top bar and a nav rail stay put while the
+      content scrolls in one inner pane. The document never scrolls.
+      ?hide=<px>     the pane's content is that much taller than the pane at load
+                     (default 30). Fixed in px, so a taller window shows all of it.
+      ?pane=fixed    the pane keeps its load-time height in px instead of filling
+                     the window, so growing the window never shows more of it.
+      ?draw=<ms>     after every resize, the content shows a "pending" colour
+                     until <ms> later, like a chart redrawing at the new size.
+                     body[data-drawn] holds the innerHeight last drawn at.
+      The last 30px of the content is a green end band.
+    -->
+    <style>
+      html, body { margin: 0; height: 100%; overflow: hidden; font: 14px/1.4 sans-serif; }
+      body {
+        display: grid;
+        grid-template-columns: 240px 1fr;
+        grid-template-rows: 56px 1fr;
+        height: 100vh;
+      }
+      #top { grid-column: 1 / 3; background: rgb(40, 44, 52); }
+      #nav { background: rgb(196, 85, 74); }
+      #pane { overflow: auto; min-height: 0; align-self: stretch; background: rgb(244, 241, 234); }
+      #pane.fixed { align-self: start; }
+      #content { position: relative; background: rgb(52, 86, 171); }
+      #content.pending { background: rgb(255, 0, 255); }
+      #end { position: absolute; left: 0; right: 0; bottom: 0; height: 30px; background: rgb(47, 111, 79); }
+    </style>
+  </head>
+  <body>
+    <header id="top"></header>
+    <nav id="nav"></nav>
+    <main id="pane"><div id="content"><div id="end"></div></div></main>
+    <script>
+      const query = new URLSearchParams(location.search);
+      const pane = document.getElementById("pane");
+      const content = document.getElementById("content");
+      if (query.get("pane") === "fixed") {
+        pane.style.height = pane.clientHeight + "px";
+        pane.classList.add("fixed");
+      }
+      content.style.height = pane.clientHeight + Number(query.get("hide") ?? 30) + "px";
+      document.body.dataset.drawn = String(innerHeight);
+      if (query.has("draw")) {
+        let timer = 0;
+        addEventListener("resize", () => {
+          content.classList.add("pending");
+          delete document.body.dataset.drawn;
+          clearTimeout(timer);
+          timer = setTimeout(() => {
+            content.classList.remove("pending");
+            document.body.dataset.drawn = String(innerHeight);
+          }, Number(query.get("draw")));
+        });
+      }
+    </script>
+  </body>
+</html>
