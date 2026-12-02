@@ -1046,12 +1046,18 @@ async function capturePageNow(page, options, settings) {
     if (settings.outputIsPdf) settings = { ...settings, pdfTitle: await page.title() || "Page" };
     let result;
     const engine = options.fullPage ? options.engine : "viewport";
-    if (options.selector) result = await selectorCapture(page, options, settings);
-    else if (options.region) result = await regionCapture(page, options, settings);
-    else if (options.fullPage && options.engine === "native") result = await nativeFullPage(page, settings);
-    else if (options.fullPage && options.engine === "grow") result = await growFullPage(page, settings, options, state);
-    else if (options.fullPage) result = await tiledFullPage(page, settings, options);
-    else result = await visibleCapture(page, settings);
+    try {
+      if (options.selector) result = await selectorCapture(page, options, settings);
+      else if (options.region) result = await regionCapture(page, options, settings);
+      else if (options.fullPage && options.engine === "native") result = await nativeFullPage(page, settings);
+      else if (options.fullPage && options.engine === "grow") result = await growFullPage(page, settings, options, state);
+      else if (options.fullPage) result = await tiledFullPage(page, settings, options);
+      else result = await visibleCapture(page, settings);
+    } catch (error) {
+      // A capture that fails because the page went elsewhere is a host refusal.
+      assertStayedOnList("during capture (the page navigated off the list)");
+      throw error;
+    }
 
     const finalUrl = page.url();
     if (allow) {
@@ -1061,7 +1067,13 @@ async function capturePageNow(page, options, settings) {
 
     const body = await encodeOutput(options, result.encoded, result.dim, settings);
     const mime = settings.format === "pdf" ? "image/jpeg" : mimeFor(settings.format);
-    const regions = await regionHashesInPage(page, result.encoded.data, mime);
+    let regions;
+    try {
+      regions = await regionHashesInPage(page, result.encoded.data, mime);
+    } catch (error) {
+      assertStayedOnList("before writing (the page navigated off the list)");
+      throw error;
+    }
     // Hashing runs in the page too, so check once more before anything is written.
     if (allow) {
       assertStayedOnList("before writing (the page navigated off the list)");

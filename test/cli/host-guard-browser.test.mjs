@@ -111,6 +111,25 @@ describe("allowHosts on a real page", { timeout: 120000 }, () => {
     });
   });
 
+  it("refuses, rather than reporting the capture error, when a capture fails after the page left the list", async () => {
+    await withPage(async (page) => {
+      const wrapped = new Proxy(page, {
+        get(target, key) {
+          if (key === "screenshot") {
+            return async () => {
+              await target.goto(server.url("evil.test", "/fixtures/sticky.html"));
+              throw new Error("Target page navigated during screenshot");
+            };
+          }
+          const value = target[key];
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+      const url = server.url("app.test", "/fixtures/sticky.html");
+      await assert.rejects(captureOnPage(wrapped, { url, allowHosts: ["app.test"], fullPage: false }), refused("during capture"));
+    });
+  });
+
   it("refuses when the page navigates off-host while waiting", async () => {
     await withPage(async (page) => {
       const target = server.url("evil.test", "/fixtures/sticky.html");
