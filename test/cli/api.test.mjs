@@ -401,12 +401,11 @@ describe("waiting for client-drawn content", { timeout: 240000 }, () => {
     }
   });
 
-  it("cancels only its own wait when two captures overlap on one page", async () => {
+  it("recovers from queued timeouts on one page, releasing each wait", async () => {
     const { context, page } = await openPage(fixture("chart-late.html", "?stubtimers=1"));
     try {
       await countObservers(page);
       const first = captureOnPage(page, { fullPage: false, waitStable: 300, waitTimeout: 1000 });
-      await new Promise((resolve) => setTimeout(resolve, 500));
       const second = captureOnPage(page, { fullPage: false, waitStable: 300, waitTimeout: 1000 });
       await assert.rejects(first, timedOut);
       await assert.rejects(second, timedOut);

@@ -85,8 +85,12 @@ What `captureOnPage(page, options)` promises:
   injected stylesheet, hidden elements and its page globals are restored on
   success and on failure. Elements inside closed shadow roots cannot be seen
   from the page, so their scroll is not restored.
-- Calls on the same page run one at a time, in call order, so overlapping
-  captures never undo each other's changes.
+- Calls with the same `Page` object run one at a time, in call order, so
+  overlapping captures never undo each other's changes. The queue goes by
+  object identity: reuse one `Page` object (or one wrapper around it) for
+  overlapping captures of a tab. A queued call waits until the previous one
+  has finished, cleanup included. `waitTimeout` bounds only the stability
+  check, so a page whose renderer stays blocked holds later calls on it too.
 - `colorScheme` and `reducedMotion` call `page.emulateMedia`; that emulation
   stays on the page afterwards, as it would if you had called it yourself.
 - It writes a file only when you pass `out`. The result always has `buffer`.
