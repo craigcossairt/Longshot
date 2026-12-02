@@ -102,25 +102,40 @@ describe("public API surface", () => {
     assert.equal(EXIT.HOST, 7);
   });
 
-  // module.registerHooks arrived in Node 22.15; older 22.x releases skip this check.
-  it("does not load playwright on the API path", { skip: typeof nodeModule.registerHooks !== "function" && "needs module.registerHooks (Node 22.15+)" }, () => {
-    const script = `
-      import { registerHooks } from "node:module";
-      registerHooks({
-        resolve(specifier, context, next) {
-          if (specifier === "playwright" || specifier.startsWith("playwright/") || specifier.startsWith("playwright-core")) {
-            throw new Error("API path imported " + specifier);
-          }
-          return next(specifier, context);
-        },
-      });
-      const api = await import("@craigcossairt/longshot");
-      console.log(typeof api.captureOnPage);
-    `;
-    const run = spawnSync(process.execPath, ["--input-type=module", "-e", script], { cwd: root, encoding: "utf8" });
-    assert.equal(run.status, 0, run.stderr);
-    assert.equal(run.stdout.trim(), "function");
-  });
+  // The child refuses any playwright import through a resolve hook. Node 22.15+
+  // has module.registerHooks (in-thread); every Node 22 has module.register
+  // (off-thread). Both are run where available, so the check never depends on
+  // the Node release.
+  const blockPlaywright = `
+    export async function resolve(specifier, context, next) {
+      if (specifier === "playwright" || specifier.startsWith("playwright/") || specifier.startsWith("playwright-core")) {
+        throw new Error("API path imported " + specifier);
+      }
+      return next(specifier, context);
+    }
+  `;
+  const hookModes = [...(typeof nodeModule.registerHooks === "function" ? ["registerHooks"] : []), "register"];
+  for (const mode of hookModes) {
+    it(`does not load playwright on the API path (module.${mode})`, () => {
+      const install =
+        mode === "registerHooks"
+          ? `const { resolve } = await import(${JSON.stringify(`data:text/javascript,${encodeURIComponent(blockPlaywright.replace("async ", ""))}`)});
+             nodeModule.registerHooks({ resolve });`
+          : `nodeModule.register(${JSON.stringify(`data:text/javascript,${encodeURIComponent(blockPlaywright)}`)});`;
+      const script = `
+        import * as nodeModule from "node:module";
+        ${install}
+        // Prove the hook is live before trusting a clean import.
+        const blocked = await import("playwright").then(() => "loaded", (error) => error.message);
+        if (!/API path imported playwright/.test(blocked)) throw new Error("hook not active: " + blocked);
+        const api = await import("@craigcossairt/longshot");
+        console.log(typeof api.captureOnPage);
+      `;
+      const run = spawnSync(process.execPath, ["--input-type=module", "-e", script], { cwd: root, encoding: "utf8" });
+      assert.equal(run.status, 0, run.stderr);
+      assert.equal(run.stdout.trim(), "function");
+    });
+  }
 
   it("rejects something that is not a page before doing anything", async () => {
     await assert.rejects(captureOnPage({}), (error) => error instanceof TypeError && /Playwright Page/.test(error.message));
