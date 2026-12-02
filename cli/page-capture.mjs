@@ -2,6 +2,7 @@
 // This module must not import playwright: the public API path runs on a Page
 // from the caller's own Playwright install. Only duck-typed Page methods are used.
 import { mkdirSync, writeFileSync, existsSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { dirname, resolve } from "node:path";
 import { REGION_GRID, assertBaselineSafeOutput, sha256 } from "./verdict.mjs";
 import {
@@ -123,6 +124,8 @@ async function settle(page, quietMs, timeoutMs) {
   // deadline too.
   let timer;
   let timedOut = false;
+  // Each wait has its own token, so overlapping captures on one page cancel only their own.
+  const token = randomUUID();
   const backstop = new Promise((resolve) => {
     timer = setTimeout(() => {
       timedOut = true;
@@ -130,29 +133,34 @@ async function settle(page, quietMs, timeoutMs) {
     }, timeoutMs + 5000);
   });
   try {
-    return await Promise.race([settleInPage(page, quietMs, timeoutMs), backstop]);
+    return await Promise.race([settleInPage(page, quietMs, timeoutMs, token), backstop]);
   } finally {
     clearTimeout(timer);
     // Stop the in-page wait so its observer does not stay on the caller's page.
     // A page whose main thread is blocked runs this once it is free again.
-    if (timedOut) page.evaluate(() => globalThis.__longshotSettleCancel?.()).catch(() => {});
+    if (timedOut) page.evaluate((id) => globalThis.__longshotSettle?.[id]?.(), token).catch(() => {});
   }
 }
 
-async function settleInPage(page, quietMs, timeoutMs) {
-  return page.evaluate(async ({ quietMs, timeoutMs, pollMs }) => {
+async function settleInPage(page, quietMs, timeoutMs, token) {
+  return page.evaluate(async ({ quietMs, timeoutMs, pollMs, token }) => {
     const start = performance.now();
     const deadline = start + timeoutMs;
     let cancel;
     const cancelled = new Promise((resolve) => {
       cancel = () => resolve("cancelled");
     });
-    globalThis.__longshotSettleCancel = () => cancel();
+    const waits = (globalThis.__longshotSettle ??= {});
+    waits[token] = () => cancel();
+    const release = () => {
+      delete waits[token];
+      if (globalThis.__longshotSettle === waits && !Object.keys(waits).length) delete globalThis.__longshotSettle;
+    };
     const sleep = (ms) => Promise.race([new Promise((resolve) => setTimeout(resolve, ms)), cancelled]);
     if (document.fonts?.ready) {
       const fonts = await Promise.race([document.fonts.ready.then(() => true), sleep(timeoutMs).then(() => false)]);
       if (!fonts) {
-        delete globalThis.__longshotSettleCancel;
+        release();
         return { ok: false, why: "fonts were not ready" };
       }
     }
@@ -196,9 +204,9 @@ async function settleInPage(page, quietMs, timeoutMs) {
       }
     } finally {
       observer.disconnect();
-      delete globalThis.__longshotSettleCancel;
+      release();
     }
-  }, { quietMs, timeoutMs, pollMs: STABLE_POLL_MS });
+  }, { quietMs, timeoutMs, pollMs: STABLE_POLL_MS, token });
 }
 
 async function runWaits(page, options, log) {
@@ -794,15 +802,25 @@ function outputTarget(options, encoded, dim, settings) {
 // Records the window scroll and every scrolled or scrollable element, so the
 // caller's page can be put back however the capture scrolled it (an inner pane
 // that a selector screenshot scrolled into view, or a position the browser
-// clamped when the viewport changed).
+// clamped when the viewport changed). Open shadow roots are included, since
+// selectors reach into them. Called again before capture: elements already
+// recorded keep their first position, and ones added since (say, during a
+// wait) are recorded then. A navigation drops the global, so the next call
+// starts a fresh snapshot of the new document.
 function snapshotScrollInPage() {
-  const elements = [];
-  for (const node of document.querySelectorAll("*")) {
-    if (node.scrollTop || node.scrollLeft || node.scrollHeight > node.clientHeight || node.scrollWidth > node.clientWidth) {
-      elements.push([node, node.scrollLeft, node.scrollTop]);
+  const snapshot = (globalThis.__longshotScroll ??= { x: window.scrollX, y: window.scrollY, elements: [] });
+  const known = new Set(snapshot.elements.map(([node]) => node));
+  const visit = (root) => {
+    for (const node of root.querySelectorAll("*")) {
+      if (!known.has(node) &&
+        (node.scrollTop || node.scrollLeft || node.scrollHeight > node.clientHeight || node.scrollWidth > node.clientWidth)) {
+        snapshot.elements.push([node, node.scrollLeft, node.scrollTop]);
+        known.add(node);
+      }
+      if (node.shadowRoot) visit(node.shadowRoot);
     }
-  }
-  globalThis.__longshotScroll = { x: window.scrollX, y: window.scrollY, elements };
+  };
+  visit(document);
 }
 
 function restoreScrollInPage() {
@@ -940,6 +958,9 @@ export async function capturePage(page, options, settings) {
       assertUrlAllowed(page.url(), allow, "after waiting");
     }
     await validateHideSelectors(page, options.hide);
+    // Add anything the waits created (or start afresh if the page navigated)
+    // before the capture can scroll it.
+    await saveScroll();
 
     state.touched = true;
     await installStyles(page, state, options.hide);

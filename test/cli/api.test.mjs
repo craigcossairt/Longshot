@@ -355,41 +355,62 @@ describe("waiting for client-drawn content", { timeout: 240000 }, () => {
     }
   });
 
+  // Counts observers so a test can see each in-page wait let go of the page.
+  async function countObservers(page) {
+    await page.evaluate(() => {
+      const proto = MutationObserver.prototype;
+      const observe = proto.observe;
+      const disconnect = proto.disconnect;
+      globalThis.testObservers = { observed: 0, disconnected: 0 };
+      proto.observe = function (...args) {
+        globalThis.testObservers.observed++;
+        return observe.apply(this, args);
+      };
+      proto.disconnect = function () {
+        globalThis.testObservers.disconnected++;
+        return disconnect.call(this);
+      };
+    });
+  }
+
+  // Polled from Node: page.waitForFunction needs the setTimeout these pages replace.
+  async function assertWaitsReleased(page, expected) {
+    const released = () => page.evaluate((n) =>
+      globalThis.testObservers.observed === n && globalThis.testObservers.disconnected === n &&
+      !("__longshotSettle" in globalThis), expected);
+    let ok = false;
+    for (let i = 0; i < 50 && !ok; i++) {
+      ok = await released();
+      if (!ok) await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    assert.ok(ok, `all ${expected} observers disconnected and cancel handles removed: ${JSON.stringify(await page.evaluate(() => globalThis.testObservers))}`);
+  }
+
+  const timedOut = (error) => error.code === EXIT.WAIT && error.reason === "wait-stable-timeout";
+
   it("still times out when the page has replaced setTimeout", async () => {
     const { context, page } = await openPage(fixture("chart-late.html", "?stubtimers=1"));
     try {
-      // Count observers so the test can see the in-page wait let go of the page.
-      await page.evaluate(() => {
-        const proto = MutationObserver.prototype;
-        const observe = proto.observe;
-        const disconnect = proto.disconnect;
-        globalThis.testObservers = { observed: 0, disconnected: 0 };
-        proto.observe = function (...args) {
-          globalThis.testObservers.observed++;
-          return observe.apply(this, args);
-        };
-        proto.disconnect = function () {
-          globalThis.testObservers.disconnected++;
-          return disconnect.call(this);
-        };
-      });
+      await countObservers(page);
       const started = Date.now();
-      await assert.rejects(
-        captureOnPage(page, { fullPage: false, waitStable: 300, waitTimeout: 1000 }),
-        (error) => error.code === EXIT.WAIT && error.reason === "wait-stable-timeout",
-      );
+      await assert.rejects(captureOnPage(page, { fullPage: false, waitStable: 300, waitTimeout: 1000 }), timedOut);
       assert.ok(Date.now() - started < 15000, "Node-side deadline fired");
-      // The in-page wait was cancelled and disconnected its observer. (Polled from
-      // Node: page.waitForFunction needs the setTimeout this page has replaced.)
-      const released = () => page.evaluate(() =>
-        globalThis.testObservers.observed > 0 && globalThis.testObservers.disconnected === globalThis.testObservers.observed &&
-        !("__longshotSettleCancel" in globalThis));
-      let ok = false;
-      for (let i = 0; i < 50 && !ok; i++) {
-        ok = await released();
-        if (!ok) await new Promise((resolve) => setTimeout(resolve, 100));
-      }
-      assert.ok(ok, "observer disconnected and cancel handle removed");
+      await assertWaitsReleased(page, 1);
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("cancels only its own wait when two captures overlap on one page", async () => {
+    const { context, page } = await openPage(fixture("chart-late.html", "?stubtimers=1"));
+    try {
+      await countObservers(page);
+      const first = captureOnPage(page, { fullPage: false, waitStable: 300, waitTimeout: 1000 });
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      const second = captureOnPage(page, { fullPage: false, waitStable: 300, waitTimeout: 1000 });
+      await assert.rejects(first, timedOut);
+      await assert.rejects(second, timedOut);
+      await assertWaitsReleased(page, 2);
     } finally {
       await context.close();
     }
@@ -500,6 +521,40 @@ describe("app shells with an inner pane", { timeout: 240000 }, () => {
       const result = await captureOnPage(page, { selector: "#pane .b3" });
       assert.ok(result.height > 0);
       assert.deepEqual(await pageState(page), before);
+    } finally {
+      await context.close();
+    }
+  });
+
+  // A 300px pane whose button sits below 2000px of filler.
+  const PANE = `<div id="pane" style="height:300px;overflow:auto"><div style="height:2000px"></div><button id="deep">Deep</button></div>`;
+  const paneTop = (page, inShadow) => page.evaluate((shadow) =>
+    (shadow ? document.querySelector("#host").shadowRoot : document).querySelector("#pane").scrollTop, inShadow);
+
+  it("puts a pane inside an open shadow root back after a selector capture", async () => {
+    const { context, page } = await openPage();
+    try {
+      await page.setContent(`<div id="host"></div><script>
+        document.getElementById("host").attachShadow({ mode: "open" }).innerHTML = ${JSON.stringify(PANE)};
+      </script>`);
+      assert.equal(await paneTop(page, true), 0);
+      const result = await captureOnPage(page, { selector: "#deep" });
+      assert.ok(result.height > 0, "Playwright reached into the shadow root");
+      assert.equal(await paneTop(page, true), 0);
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("puts back a pane the page added while Longshot waited", async () => {
+    const { context, page } = await openPage();
+    try {
+      await page.setContent(`<main></main><script>
+        setTimeout(() => { document.querySelector("main").innerHTML = ${JSON.stringify(PANE)}; }, 300);
+      </script>`);
+      const result = await captureOnPage(page, { selector: "#deep", wait: ["#deep"] });
+      assert.ok(result.height > 0);
+      assert.equal(await paneTop(page, false), 0);
     } finally {
       await context.close();
     }
