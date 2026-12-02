@@ -25,6 +25,8 @@ export function buildVerdict({
   engine,
   tiles,
   url,
+  finalUrl,
+  scroller,
   sha256: hash,
   regions,
 }) {
@@ -37,14 +39,48 @@ export function buildVerdict({
     engine,
     tiles,
     url,
+    finalUrl: finalUrl ?? url,
+    scroller: scroller ?? null,
     sha256: hash,
     grid: REGION_GRID,
     regions: regions || [],
   };
 }
 
+export const SCROLLER_KINDS = new Set(["document", "pane", "modal"]);
+
+function validScroller(value) {
+  if (value === null) return true;
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value) &&
+    SCROLLER_KINDS.has(value.kind) && typeof value.element === "string" &&
+    Number.isFinite(value.scrollHeight) && Number.isFinite(value.clientHeight);
+}
+
+function describeScroller(value) {
+  return value ? `${value.kind} ${value.element}` : "none";
+}
+
 export function compareVerdict(current, baseline) {
   const reasons = [];
+  const notes = [];
+  // Baselines written before 1.6.0 have neither field. Compare what they do
+  // have, and say plainly what could not be checked rather than pass silently.
+  if (Object.hasOwn(baseline, "finalUrl")) {
+    if (current.finalUrl !== baseline.finalUrl) {
+      reasons.push(`finalUrl changed ("${baseline.finalUrl}" -> "${current.finalUrl}")`);
+    }
+  } else {
+    notes.push("baseline has no finalUrl (written before 1.6.0); finalUrl not compared");
+  }
+  if (Object.hasOwn(baseline, "scroller")) {
+    const a = current.scroller ?? null;
+    const b = baseline.scroller ?? null;
+    if ((a === null) !== (b === null) || (a && (a.kind !== b.kind || a.element !== b.element))) {
+      reasons.push(`scroller changed (${describeScroller(b)} -> ${describeScroller(a)})`);
+    }
+  } else {
+    notes.push("baseline has no scroller (written before 1.6.0); scroller not compared");
+  }
   for (const key of ["width", "height", "format", "engine"]) {
     if (current[key] !== baseline[key]) {
       reasons.push(`${key} changed (${baseline[key]} -> ${current[key]})`);
@@ -75,7 +111,7 @@ export function compareVerdict(current, baseline) {
   } else if (a.length !== b.length) {
     reasons.push(`region grid changed (${b.length} -> ${a.length})`);
   }
-  return { divergesFromBaseline: reasons.length > 0, reasons };
+  return { divergesFromBaseline: reasons.length > 0, reasons, notes };
 }
 
 export function parseBaseline(rawText) {
@@ -94,6 +130,12 @@ export function parseBaseline(rawText) {
       baseline.regions.length !== REGION_GRID * REGION_GRID ||
       baseline.regions.some((region) => typeof region !== "string" || !region)) {
     return { error: "baseline unreadable: not a complete verdict object" };
+  }
+  if (Object.hasOwn(baseline, "scroller") && !validScroller(baseline.scroller)) {
+    return { error: "baseline unreadable: scroller is malformed" };
+  }
+  if (Object.hasOwn(baseline, "finalUrl") && typeof baseline.finalUrl !== "string") {
+    return { error: "baseline unreadable: finalUrl is malformed" };
   }
   return { baseline };
 }

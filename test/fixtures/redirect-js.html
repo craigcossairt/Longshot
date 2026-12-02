@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Client redirect fixture</title>
+    <!-- Navigates to ?to=<url> 300ms after load, the way a client-side router
+         bounces an expired session to a sign-in page on another host. -->
+  </head>
+  <body style="margin:0;background:rgb(90,90,90);height:100vh">
+    <script>
+      const to = new URLSearchParams(location.search).get("to");
+      if (to) setTimeout(() => location.replace(to), 300);
+    </script>
+  </body>
+</html>

@@ -68,6 +68,49 @@ npx longshot --url https://example.com --full-page --out capture.png
 
 See [cli/README.md](cli/README.md) for engines, exit codes, and `--cdp`.
 
+### API: capture a page your script already holds
+
+A Playwright script that signs in on its own can hand Longshot the signed-in
+page. Longshot never launches, closes or (without `url`) navigates it, and
+restores its scroll, styles and viewport afterwards, even on failure.
+
+```js
+import { chromium } from "playwright";
+import { captureOnPage } from "@craigcossairt/longshot";
+const browser = await chromium.launch();
+const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+await signIn(page); // your own steps: password, TOTP, whatever the app needs
+for (const colorScheme of ["light", "dark"]) {
+  const shot = await captureOnPage(page, { url: "https://app.example.com/reports", colorScheme, waitStable: 800, hide: ["dev-overlay"], allowHosts: ["app.example.com"], out: `reports-${colorScheme}.png` });
+  if (shot.scroller.kind !== "pane") throw new Error(`followed the ${shot.scroller.kind}, not the content pane`);
+}
+await browser.close();
+```
+
+`captureFullPage` is an alias. The page must be Chromium; it may come from your
+own Playwright install. See [cli/README.md](cli/README.md#api-capture-a-page-you-already-hold).
+
+### Signed-in pages without a debug port
+
+The CLI can start signed in from a Playwright storage-state file instead of
+attaching over `--cdp`, which leaves a debugging port open to every local
+process: `longshot --url … --storage-state state.json`. The file's contents
+are never printed, and an unreadable file stops the run instead of capturing
+signed out. Details in [cli/README.md](cli/README.md#signed-in-pages-without-a-debug-port).
+
+### Guards
+
+- `--allow-host` / `allowHosts`: refuse (exit 7) if the URL, any redirect, or
+  the final URL is off the list. A guard against your own mistakes, not a sandbox.
+- `--wait-stable` / `waitStable`: capture only after fonts are ready and the
+  DOM and scroller sizes have stopped changing. Exit 6 if the page never
+  settles, instead of capturing it half drawn.
+
+Also new in 1.6.0: `finalUrl` and `scroller` in every result and verdict,
+`--color-scheme`, `--reduced-motion`, repeatable `--hide` and `--wait`,
+`--whole-shell` for app shells with a fixed sidebar, and `--engine grow` for
+pages that redraw on scroll.
+
 ## Privacy
 
 See [PRIVACY.md](PRIVACY.md). Screenshots are not uploaded. Feedback you send
