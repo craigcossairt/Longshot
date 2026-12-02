@@ -122,13 +122,20 @@ async function settle(page, quietMs, timeoutMs) {
   // thread or stubs setTimeout must not hang the capture, so Node keeps its own
   // deadline too.
   let timer;
+  let timedOut = false;
   const backstop = new Promise((resolve) => {
-    timer = setTimeout(() => resolve({ ok: false, why: "the page did not respond" }), timeoutMs + 5000);
+    timer = setTimeout(() => {
+      timedOut = true;
+      resolve({ ok: false, why: "the page did not respond" });
+    }, timeoutMs + 5000);
   });
   try {
     return await Promise.race([settleInPage(page, quietMs, timeoutMs), backstop]);
   } finally {
     clearTimeout(timer);
+    // Stop the in-page wait so its observer does not stay on the caller's page.
+    // A page whose main thread is blocked runs this once it is free again.
+    if (timedOut) page.evaluate(() => globalThis.__longshotSettleCancel?.()).catch(() => {});
   }
 }
 
@@ -136,10 +143,18 @@ async function settleInPage(page, quietMs, timeoutMs) {
   return page.evaluate(async ({ quietMs, timeoutMs, pollMs }) => {
     const start = performance.now();
     const deadline = start + timeoutMs;
-    const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    let cancel;
+    const cancelled = new Promise((resolve) => {
+      cancel = () => resolve("cancelled");
+    });
+    globalThis.__longshotSettleCancel = () => cancel();
+    const sleep = (ms) => Promise.race([new Promise((resolve) => setTimeout(resolve, ms)), cancelled]);
     if (document.fonts?.ready) {
       const fonts = await Promise.race([document.fonts.ready.then(() => true), sleep(timeoutMs).then(() => false)]);
-      if (!fonts) return { ok: false, why: "fonts were not ready" };
+      if (!fonts) {
+        delete globalThis.__longshotSettleCancel;
+        return { ok: false, why: "fonts were not ready" };
+      }
     }
     let scrollers = [];
     let refreshed = -Infinity;
@@ -168,18 +183,20 @@ async function settleInPage(page, quietMs, timeoutMs) {
     try {
       let previous = signature(performance.now());
       for (;;) {
-        await sleep(pollMs);
+        if ((await sleep(pollMs)) === "cancelled") return { ok: false, why: "the wait was cancelled" };
         const now = performance.now();
         const current = signature(now);
         if (current !== previous) {
           previous = current;
           last = now;
         }
-        if (now - last >= quietMs) return { ok: true, waited: Math.round(now - start) };
-        if (now >= deadline) return { ok: false, why: "the page kept changing" };
+        // The whole quiet period has to fit before the deadline.
+        if (now - last >= quietMs && last + quietMs <= deadline) return { ok: true, waited: Math.round(now - start) };
+        if (now >= deadline || last + quietMs > deadline) return { ok: false, why: "the page kept changing" };
       }
     } finally {
       observer.disconnect();
+      delete globalThis.__longshotSettleCancel;
     }
   }, { quietMs, timeoutMs, pollMs: STABLE_POLL_MS });
 }
@@ -774,31 +791,56 @@ function outputTarget(options, encoded, dim, settings) {
   return uniquePath(resolve(options.out || leaf), existsSync);
 }
 
-async function cleanup(page, state) {
-  if (state.onNavigate) {
+// Records the window scroll and every scrolled or scrollable element, so the
+// caller's page can be put back however the capture scrolled it (an inner pane
+// that a selector screenshot scrolled into view, or a position the browser
+// clamped when the viewport changed).
+function snapshotScrollInPage() {
+  const elements = [];
+  for (const node of document.querySelectorAll("*")) {
+    if (node.scrollTop || node.scrollLeft || node.scrollHeight > node.clientHeight || node.scrollWidth > node.clientWidth) {
+      elements.push([node, node.scrollLeft, node.scrollTop]);
+    }
+  }
+  globalThis.__longshotScroll = { x: window.scrollX, y: window.scrollY, elements };
+}
+
+function restoreScrollInPage() {
+  const snapshot = globalThis.__longshotScroll;
+  delete globalThis.__longshotScroll;
+  if (!snapshot) return;
+  const put = (target, left, top) => {
     try {
-      page.off("framenavigated", state.onNavigate);
+      target.scrollTo({ left, top, behavior: "instant" });
+    } catch {
+      target.scrollTo(left, top);
+    }
+  };
+  for (const [node, left, top] of snapshot.elements) {
+    if (node.isConnected && (node.scrollLeft !== left || node.scrollTop !== top)) put(node, left, top);
+  }
+  if (window.scrollX !== snapshot.x || window.scrollY !== snapshot.y) put(window, snapshot.x, snapshot.y);
+}
+
+async function cleanup(page, state) {
+  for (const [event, listener] of [["framenavigated", state.onNavigate], ["request", state.onRequest]]) {
+    if (!listener) continue;
+    try {
+      page.off(event, listener);
     } catch {
       /* page closed */
     }
   }
-  if (state.viewport) {
-    await Promise.resolve().then(() => page.setViewportSize(state.viewport)).catch(() => {});
-  }
   if (state.touched) {
-    await Promise.resolve().then(() => page.evaluate((win) => {
+    await Promise.resolve().then(() => page.evaluate(() => {
       try { globalThis.__longshotOverflow?.reset(); } catch { /* page navigated */ }
       try { globalThis.__longshotHide?.reset(); } catch { /* page navigated */ }
       delete globalThis.__longshotOverflow;
       delete globalThis.__longshotHide;
-      if (win && (window.scrollX !== win.x || window.scrollY !== win.y)) {
-        try {
-          window.scrollTo({ left: win.x, top: win.y, behavior: "instant" });
-        } catch {
-          window.scrollTo(win.x, win.y);
-        }
-      }
-    }, state.window)).catch(() => {});
+    })).catch(() => {});
+  }
+  if (state.viewport) {
+    await Promise.resolve().then(() => page.setViewportSize(state.viewport)).catch(() => {});
   }
   if (state.session) {
     if (state.styleSheetId) {
@@ -811,6 +853,10 @@ async function cleanup(page, state) {
       }
     }
     await state.session.detach().catch(() => {});
+  }
+  // Last, once the viewport and layout are back to the caller's.
+  if (state.scrollSaved) {
+    await Promise.resolve().then(() => page.evaluate(restoreScrollInPage)).catch(() => {});
   }
 }
 
@@ -827,26 +873,45 @@ export async function capturePage(page, options, settings) {
   const log = settings.log || (() => {});
   settings = { ...settings, log };
   const allow = normalizeAllowHosts(options.allowHosts);
-  const state = { session: null, styleSheetId: null, viewport: null, window: null, touched: false, onNavigate: null };
+  const state = { session: null, styleSheetId: null, viewport: null, scrollSaved: false, touched: false, onNavigate: null, onRequest: null };
   // Point checks can miss a page that leaves the list and comes back between
-  // them, so every main-frame navigation during the call is checked as well.
+  // them, so every main-frame navigation during the call is checked as well:
+  // each navigation request (every redirect hop included) and each commit.
   let leftList = null;
   const assertStayedOnList = (stage) => {
     if (leftList) assertUrlAllowed(leftList, allow, stage);
   };
+  const noteMainFrameUrl = (frame, url) => {
+    if (leftList || frame.parentFrame() !== null) return;
+    if (!checkUrlAllowed(url, allow).ok) leftList = url;
+  };
+  const saveScroll = async () => {
+    await page.evaluate(snapshotScrollInPage);
+    state.scrollSaved = true;
+  };
   try {
+    if (!options.url && allow) assertUrlAllowed(page.url(), allow, "before capture");
     if (allow && typeof page.on === "function") {
       state.onNavigate = (frame) => {
         try {
-          if (leftList || frame.parentFrame() !== null) return;
-          const url = frame.url();
-          if (!checkUrlAllowed(url, allow).ok) leftList = url;
+          noteMainFrameUrl(frame, frame.url());
         } catch {
           /* frame detached */
         }
       };
+      state.onRequest = (request) => {
+        try {
+          if (request.isNavigationRequest()) noteMainFrameUrl(request.frame(), request.url());
+        } catch {
+          /* service worker or detached frame */
+        }
+      };
       page.on("framenavigated", state.onNavigate);
+      page.on("request", state.onRequest);
     }
+    // Without a url the caller's page stays, so remember its scroll before
+    // anything (a viewport change included) can move it.
+    if (!options.url) await saveScroll();
     if (options.colorScheme || options.reducedMotion) {
       await page.emulateMedia({
         ...(options.colorScheme ? { colorScheme: options.colorScheme } : {}),
@@ -867,8 +932,7 @@ export async function capturePage(page, options, settings) {
         for (const hop of redirectChain(response)) assertUrlAllowed(hop, allow, "during a redirect");
         assertUrlAllowed(page.url(), allow, "after navigation");
       }
-    } else if (allow) {
-      assertUrlAllowed(page.url(), allow, "before capture");
+      await saveScroll();
     }
     await runWaits(page, options, log);
     if (allow) {
@@ -877,7 +941,6 @@ export async function capturePage(page, options, settings) {
     }
     await validateHideSelectors(page, options.hide);
 
-    state.window = await page.evaluate(() => ({ x: window.scrollX, y: window.scrollY }));
     state.touched = true;
     await installStyles(page, state, options.hide);
     await page.evaluate(installHideSession, HIDE_POLICY);
@@ -900,6 +963,13 @@ export async function capturePage(page, options, settings) {
     }
 
     const body = await encodeOutput(options, result.encoded, result.dim, settings);
+    const mime = settings.format === "pdf" ? "image/jpeg" : mimeFor(settings.format);
+    const regions = await regionHashesInPage(page, result.encoded.data, mime);
+    // Hashing runs in the page too, so check once more before anything is written.
+    if (allow) {
+      assertStayedOnList("before writing (the page navigated off the list)");
+      assertUrlAllowed(page.url(), allow, "before writing");
+    }
     let path;
     if (options.out || settings.writeDefault) {
       path = outputTarget(options, result.encoded, result.dim, settings);
@@ -907,8 +977,6 @@ export async function capturePage(page, options, settings) {
       mkdirSync(dirname(path), { recursive: true });
       writeFileSync(path, body);
     }
-    const mime = settings.format === "pdf" ? "image/jpeg" : mimeFor(settings.format);
-    const regions = await regionHashesInPage(page, result.encoded.data, mime);
     return {
       ...(path ? { path } : {}),
       buffer: body,

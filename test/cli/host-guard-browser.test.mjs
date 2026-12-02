@@ -101,12 +101,23 @@ describe("allowHosts on a real page", { timeout: 120000 }, () => {
     });
   });
 
+  it("refuses a later navigation whose redirects pass through another host and come back", async () => {
+    await withPage(async (page) => {
+      const back = server.url("app.test", "/fixtures/sticky.html");
+      const via = server.url("evil.test", `/redirect?to=${encodeURIComponent(back)}`);
+      const hop = server.url("app.test", `/redirect?to=${encodeURIComponent(via)}`);
+      const url = server.url("app.test", `/fixtures/redirect-js.html?to=${encodeURIComponent(hop)}`);
+      await assert.rejects(captureOnPage(page, { url, allowHosts: ["app.test"], wait: [2000] }), refused("while waiting"));
+      assert.equal(new URL(page.url()).hostname, "app.test", "fixture really did come back on-host");
+    });
+  });
+
   it("stops listening for navigations once it returns", async () => {
     await withPage(async (page) => {
-      const before = page.listenerCount("framenavigated");
+      const before = [page.listenerCount("framenavigated"), page.listenerCount("request")];
       await captureOnPage(page, { url: server.url("app.test", "/fixtures/sticky.html"), allowHosts: ["app.test"], fullPage: false });
       await assert.rejects(captureOnPage(page, { url: server.url("evil.test", "/"), allowHosts: ["app.test"] }));
-      assert.equal(page.listenerCount("framenavigated"), before);
+      assert.deepEqual([page.listenerCount("framenavigated"), page.listenerCount("request")], before);
     });
   });
 

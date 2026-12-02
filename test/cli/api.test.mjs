@@ -341,15 +341,55 @@ describe("waiting for client-drawn content", { timeout: 240000 }, () => {
     }
   });
 
+  it("times out when the quiet period cannot fit before the deadline", async () => {
+    const { context, page } = await openPage(fixture("sticky.html"));
+    try {
+      await assert.rejects(
+        // The first check comes after 50ms, when 30ms of quiet has passed but the
+        // 10ms deadline has too.
+        captureOnPage(page, { fullPage: false, waitStable: 30, waitTimeout: 10 }),
+        (error) => error.code === EXIT.WAIT && error.reason === "wait-stable-timeout",
+      );
+    } finally {
+      await context.close();
+    }
+  });
+
   it("still times out when the page has replaced setTimeout", async () => {
     const { context, page } = await openPage(fixture("chart-late.html", "?stubtimers=1"));
     try {
+      // Count observers so the test can see the in-page wait let go of the page.
+      await page.evaluate(() => {
+        const proto = MutationObserver.prototype;
+        const observe = proto.observe;
+        const disconnect = proto.disconnect;
+        globalThis.testObservers = { observed: 0, disconnected: 0 };
+        proto.observe = function (...args) {
+          globalThis.testObservers.observed++;
+          return observe.apply(this, args);
+        };
+        proto.disconnect = function () {
+          globalThis.testObservers.disconnected++;
+          return disconnect.call(this);
+        };
+      });
       const started = Date.now();
       await assert.rejects(
         captureOnPage(page, { fullPage: false, waitStable: 300, waitTimeout: 1000 }),
         (error) => error.code === EXIT.WAIT && error.reason === "wait-stable-timeout",
       );
       assert.ok(Date.now() - started < 15000, "Node-side deadline fired");
+      // The in-page wait was cancelled and disconnected its observer. (Polled from
+      // Node: page.waitForFunction needs the setTimeout this page has replaced.)
+      const released = () => page.evaluate(() =>
+        globalThis.testObservers.observed > 0 && globalThis.testObservers.disconnected === globalThis.testObservers.observed &&
+        !("__longshotSettleCancel" in globalThis));
+      let ok = false;
+      for (let i = 0; i < 50 && !ok; i++) {
+        ok = await released();
+        if (!ok) await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      assert.ok(ok, "observer disconnected and cancel handle removed");
     } finally {
       await context.close();
     }
@@ -432,6 +472,34 @@ describe("app shells with an inner pane", { timeout: 240000 }, () => {
       const result = await captureOnPage(page, { viewport: { width: 1000, height: 700 } });
       assert.equal(result.width, 800, "pane is 1000 - 200 wide");
       assert.deepEqual(page.viewportSize(), { width: 800, height: 600 });
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("keeps the caller's scroll when a taller viewport would clamp it", async () => {
+    const { context, page } = await openPage(fixture("sticky.html"), { width: 800, height: 400 });
+    try {
+      // At the bottom of the page, a 1000px viewport can only scroll 600px less far.
+      await page.evaluate(() => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: "instant" }));
+      const before = await pageState(page);
+      assert.ok(before.scrollY > 600);
+      await captureOnPage(page, { viewport: { width: 800, height: 1000 }, fullPage: false });
+      assert.deepEqual(page.viewportSize(), { width: 800, height: 400 });
+      assert.deepEqual(await pageState(page), before);
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("puts an inner pane back after a selector capture scrolls it", async () => {
+    const { context, page } = await openPage(fixture("app-shell.html"));
+    try {
+      const before = await pageState(page);
+      assert.equal(before.paneTop, 0);
+      const result = await captureOnPage(page, { selector: "#pane .b3" });
+      assert.ok(result.height > 0);
+      assert.deepEqual(await pageState(page), before);
     } finally {
       await context.close();
     }

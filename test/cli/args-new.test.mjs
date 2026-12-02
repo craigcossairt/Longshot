@@ -75,6 +75,16 @@ describe("parseArgs (1.6 flags)", () => {
     rejects(["--storage-state", "state.json", "--cdp", "ws://127.0.0.1:9222"], /storage-state.*cdp/);
   });
 
+  it("refuses an empty --storage-state path instead of running signed out", () => {
+    rejects(["--storage-state", ""], /storage-state needs a file path/);
+    rejects(["--storage-state", "  "], /storage-state needs a file path/);
+    rejects(["--storage-state", "", "--cdp", "ws://127.0.0.1:9222"], /storage-state/);
+  });
+
+  it("names every engine when refusing one", () => {
+    rejects(["--full-page", "--engine", "fast"], /tiled, native, or grow/);
+  });
+
   it("accepts --engine grow only for full-page captures", () => {
     const { options } = parse("--full-page", "--engine", "grow", "--grow-max", "4000");
     assert.equal(options.engine, "grow");

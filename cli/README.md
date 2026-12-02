@@ -143,8 +143,9 @@ to the pane. Two other choices:
 `--wait` is repeatable and runs in order: each value is a delay in ms or a
 selector to wait for. `--wait-stable <ms>` then requires that fonts are ready
 and that neither the DOM nor any scroller's size has changed for that long.
-If that does not happen within `--wait-timeout` (default 30000 ms), the
-command exits 6 and writes nothing, rather than capturing a half-drawn page.
+The whole quiet period must fit inside `--wait-timeout` (default 30000 ms).
+If it does not, the command exits 6 and writes nothing, rather than
+capturing a half-drawn page.
 Choose a window longer than the page's longest quiet gap before it starts
 drawing, or wait for a selector the chart sets when done.
 
@@ -185,6 +186,10 @@ unless the page stays on the listed hosts. The check runs:
 2. on every hop of the navigation's redirect chain, and the URL it lands on,
 3. after the waits, in case the page navigated itself, and
 4. after the capture, before anything is written.
+
+Between those points, every main-frame navigation the page starts on its own
+(each redirect hop included) is watched too, so a page that leaves the list
+and comes back is still refused.
 
 A refusal exits 7 (`reason: "host-not-allowed"` in the API) and writes
 nothing. Matching is exact: `app.example.com` does not allow

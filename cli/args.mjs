@@ -125,7 +125,7 @@ export function parseArgs(argv) {
         break;
       }
       case "engine":
-        if (!ENGINES.has(value)) return fail("--engine must be tiled or native");
+        if (!ENGINES.has(value)) return fail("--engine must be tiled, native, or grow");
         options.engine = value;
         break;
       case "device":
@@ -159,6 +159,7 @@ export function parseArgs(argv) {
         break;
       }
       case "storage-state":
+        if (typeof value !== "string" || !value.trim()) return fail("--storage-state needs a file path");
         options.storageState = value;
         break;
       case "color-scheme":
@@ -209,7 +210,7 @@ export function parseArgs(argv) {
 
   const modes = [options.fullPage, Boolean(options.selector), Boolean(options.region)].filter(Boolean);
   if (modes.length > 1) return fail("Use only one of --full-page, --selector, or --region");
-  if (options.storageState && options.cdp) {
+  if (options.storageState != null && options.cdp) {
     return fail("--storage-state cannot be combined with --cdp");
   }
   if (options.wholeShell && !(options.fullPage && options.engine === "tiled")) {

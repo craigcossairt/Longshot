@@ -92,12 +92,12 @@ async function openPage(browser, options, storageState) {
 }
 
 export async function capture(options) {
-  if (options.storageState && options.cdp) {
+  if (options.storageState != null && options.cdp) {
     throw captureError("--storage-state cannot be combined with --cdp", EXIT.ARGS);
   }
   // Refuse before a browser starts or any request is made.
   assertUrlAllowed(options.url, normalizeAllowHosts(options.allowHosts), "before navigation");
-  const storageState = options.storageState ? readStorageState(options.storageState) : null;
+  const storageState = options.storageState != null ? readStorageState(options.storageState) : null;
   const settings = { ...settingsFromOptions(options), log: progress, writeDefault: true };
   return withBrowser(options, async (browser) => {
     const page = await openPage(browser, options, storageState);
