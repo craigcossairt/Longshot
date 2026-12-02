@@ -886,8 +886,26 @@ async function cleanup(page, state) {
  * settings.log receives progress lines; settings.writeDefault makes a missing
  * options.out fall back to a generated filename (the CLI); otherwise nothing is
  * written unless options.out is set.
+ *
+ * Captures on the same page run one at a time, in call order: each one changes
+ * and then restores page state (scroll, styles, viewport, globals), so two
+ * running at once would undo each other's changes.
  */
+const pageQueues = new WeakMap();
+
 export async function capturePage(page, options, settings) {
+  const previous = pageQueues.get(page) ?? Promise.resolve();
+  const run = previous.then(() => capturePageNow(page, options, settings));
+  const tail = run.catch(() => {});
+  pageQueues.set(page, tail);
+  try {
+    return await run;
+  } finally {
+    if (pageQueues.get(page) === tail) pageQueues.delete(page);
+  }
+}
+
+async function capturePageNow(page, options, settings) {
   const log = settings.log || (() => {});
   settings = { ...settings, log };
   const allow = normalizeAllowHosts(options.allowHosts);

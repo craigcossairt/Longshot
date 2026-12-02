@@ -546,6 +546,26 @@ describe("app shells with an inner pane", { timeout: 240000 }, () => {
     }
   });
 
+  it("runs overlapping captures on one page in turn and leaves its scroll as found", async () => {
+    const { context, page } = await openPage(fixture("app-shell.html"));
+    try {
+      await page.evaluate(() => document.getElementById("pane").scrollTo({ top: 53, behavior: "instant" }));
+      const before = await pageState(page);
+      assert.equal(before.paneTop, 53);
+      const finished = [];
+      // The first capture waits 800ms first; the second would otherwise finish
+      // inside that wait and clean up while the first is still working.
+      const first = captureOnPage(page, { selector: "#pane .b4", wait: [800] }).then((r) => (finished.push("first"), r));
+      const second = captureOnPage(page, { fullPage: false }).then((r) => (finished.push("second"), r));
+      const [a, b] = await Promise.all([first, second]);
+      assert.ok(a.height > 0 && b.height > 0);
+      assert.deepEqual(finished, ["first", "second"]);
+      assert.deepEqual(await pageState(page), before);
+    } finally {
+      await context.close();
+    }
+  });
+
   it("puts back a pane the page added while Longshot waited", async () => {
     const { context, page } = await openPage();
     try {

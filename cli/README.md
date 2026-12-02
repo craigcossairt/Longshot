@@ -80,8 +80,13 @@ What `captureOnPage(page, options)` promises:
   never navigates unless you pass `url`.
 - It never changes the viewport unless you pass `viewport` or
   `engine: "grow"`; either way the original size is restored.
-- Scroll positions (window and pane), its injected stylesheet, hidden
-  elements and its page globals are restored on success and on failure.
+- Scroll positions (the window and every scrollable element, including ones
+  inside open shadow roots and ones the page adds while Longshot waits), its
+  injected stylesheet, hidden elements and its page globals are restored on
+  success and on failure. Elements inside closed shadow roots cannot be seen
+  from the page, so their scroll is not restored.
+- Calls on the same page run one at a time, in call order, so overlapping
+  captures never undo each other's changes.
 - `colorScheme` and `reducedMotion` call `page.emulateMedia`; that emulation
   stays on the page afterwards, as it would if you had called it yourself.
 - It writes a file only when you pass `out`. The result always has `buffer`.
