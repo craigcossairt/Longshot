@@ -29,11 +29,15 @@ try {
   const verdict = buildVerdict(result);
   const verdictFile = verdictPath(result.path);
   writeFileSync(verdictFile, `${JSON.stringify(verdict, null, 2)}\n`);
+  let baselineNotes = [];
   if (parsed.options.baseline) {
     const cmp = compareVerdict(verdict, previous.baseline);
+    baselineNotes = cmp.notes;
+    for (const note of baselineNotes) process.stderr.write(`Note: ${note}\n`);
     if (cmp.divergesFromBaseline) {
       fail(EXIT.DIFF, "differs from baseline", {
         reasons: cmp.reasons,
+        ...(baselineNotes.length ? { notes: baselineNotes } : {}),
         path: result.path,
         verdict: verdictFile,
       });
@@ -48,13 +52,17 @@ try {
     bytes: result.bytes,
     engine: result.engine,
     tiles: result.tiles,
+    finalUrl: result.finalUrl,
+    scroller: result.scroller,
+    ...(result.warnings?.length ? { warnings: result.warnings } : {}),
+    ...(baselineNotes.length ? { notes: baselineNotes } : {}),
     elapsedMs: Date.now() - started,
     verdict: verdictFile,
   });
 } catch (error) {
   const message = String(error?.message || error);
   let code = EXIT.CAPTURE;
-  if ([EXIT.CAPTURE, EXIT.ARGS, EXIT.TARGET, EXIT.BROWSER, EXIT.DIFF].includes(error?.code)) {
+  if ([EXIT.CAPTURE, EXIT.ARGS, EXIT.TARGET, EXIT.BROWSER, EXIT.DIFF, EXIT.WAIT, EXIT.HOST].includes(error?.code)) {
     code = error.code;
   } else if (/Cannot find package ['"]playwright['"]/.test(message)) {
     code = EXIT.BROWSER;

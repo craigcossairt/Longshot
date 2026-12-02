@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Late chart fixture</title>
+    <!--
+      A client-drawn chart: nothing for 800ms after load, then bars grow over
+      400ms (attribute changes every frame), then #chart gets data-ready.
+      ?ticker=1 also updates a clock every 100ms forever, so the page never settles.
+      ?stubtimers=1 replaces setTimeout with a no-op, as some test harnesses do.
+    -->
+    <style>
+      html, body { margin: 0; background: rgb(255, 255, 255); font: 14px sans-serif; }
+      #chart { position: absolute; left: 100px; top: 100px; width: 600px; height: 300px; }
+      #ticker { position: absolute; left: 10px; top: 10px; }
+    </style>
+  </head>
+  <body>
+    <div id="chart"></div>
+    <div id="ticker"></div>
+    <script>
+      const params = new URLSearchParams(location.search);
+      const NS = "http://www.w3.org/2000/svg";
+      const heights = [120, 250, 180, 90];
+      function draw() {
+        const chart = document.getElementById("chart");
+        const svg = document.createElementNS(NS, "svg");
+        svg.setAttribute("width", "600");
+        svg.setAttribute("height", "300");
+        const bars = heights.map((_, i) => {
+          const rect = document.createElementNS(NS, "rect");
+          rect.setAttribute("x", String(40 + i * 140));
+          rect.setAttribute("width", "100");
+          rect.setAttribute("y", "300");
+          rect.setAttribute("height", "0");
+          rect.setAttribute("fill", "rgb(30, 120, 220)");
+          svg.appendChild(rect);
+          return rect;
+        });
+        chart.appendChild(svg);
+        const start = performance.now();
+        function frame(now) {
+          const t = Math.min(1, (now - start) / 400);
+          bars.forEach((rect, i) => {
+            const h = Math.round(heights[i] * t);
+            rect.setAttribute("y", String(300 - h));
+            rect.setAttribute("height", String(h));
+          });
+          if (t < 1) requestAnimationFrame(frame);
+          else chart.dataset.ready = "1";
+        }
+        requestAnimationFrame(frame);
+      }
+      addEventListener("load", () => setTimeout(draw, 800));
+      if (params.has("stubtimers")) window.setTimeout = () => 0;
+      if (params.has("ticker")) {
+        setInterval(() => { document.getElementById("ticker").textContent = String(Date.now()); }, 100);
+      }
+    </script>
+  </body>
+</html>

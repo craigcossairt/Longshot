@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Dev overlay fixture</title>
+    <!-- A tall page with a framework-style dev overlay: a custom element with a
+         shadow root, pinned to the bottom-right corner. -->
+    <style>
+      html, body { margin: 0; background: rgb(44, 42, 38); }
+      main { height: 1800px; }
+      .end { height: 120px; background: rgb(61, 110, 168); }
+    </style>
+  </head>
+  <body>
+    <main></main>
+    <div class="end"></div>
+    <dev-overlay></dev-overlay>
+    <script>
+      customElements.define("dev-overlay", class extends HTMLElement {
+        connectedCallback() {
+          const root = this.attachShadow({ mode: "open" });
+          root.innerHTML = `<style>
+            :host { position: fixed; right: 16px; bottom: 16px; z-index: 9999; display: block; }
+            div { width: 160px; height: 60px; background: rgb(255, 0, 255); }
+          </style><div></div>`;
+        }
+      });
+    </script>
+  </body>
+</html>

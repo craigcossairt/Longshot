@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>App shell fixture</title>
+    <!--
+      A signed-in style app shell: the document never scrolls; a top bar and a
+      left nav rail stay put while the content scrolls in an inner pane.
+      Pane: 5 blocks x 400px + 100px end band = 2100px tall, 552px visible at 800x600.
+      ?redraw=1 restarts the bar animation whenever the pane scrolls, the way
+      some chart libraries replay their entrance animation.
+    -->
+    <style>
+      html { scroll-behavior: smooth; }
+      html, body { margin: 0; height: 100%; overflow: hidden; font: 14px/1.4 sans-serif; }
+      body {
+        display: grid;
+        grid-template-columns: 200px 1fr;
+        grid-template-rows: 48px 1fr;
+        height: 100vh;
+      }
+      #top { grid-column: 1 / 3; background: rgb(40, 44, 52); }
+      #nav { position: relative; background: rgb(196, 85, 74); }
+      #nav .item { position: absolute; left: 16px; right: 16px; top: 16px; height: 40px; background: rgb(250, 220, 120); }
+      #nav .foot { position: absolute; left: 16px; right: 16px; bottom: 12px; height: 40px; background: rgb(120, 200, 140); }
+      #pane { overflow: auto; min-height: 0; background: rgb(244, 241, 234); }
+      .block { height: 400px; position: relative; }
+      .b0 { background: rgb(210, 75, 64); }
+      .b1 { background: rgb(52, 86, 171); }
+      .b2 { background: rgb(210, 75, 64); }
+      .b3 { background: rgb(52, 86, 171); }
+      .b4 { background: rgb(210, 75, 64); }
+      .end { height: 100px; background: rgb(47, 111, 79); }
+      .bar { position: absolute; left: 20px; top: 20px; height: 40px; width: calc(100% - 40px); background: rgb(255, 200, 0); }
+    </style>
+  </head>
+  <body>
+    <header id="top"></header>
+    <nav id="nav"><div class="item"></div><div class="foot"></div></nav>
+    <main id="pane">
+      <div class="block b0"><div class="bar"></div></div>
+      <div class="block b1"><div class="bar"></div></div>
+      <div class="block b2"><div class="bar"></div></div>
+      <div class="block b3"><div class="bar"></div></div>
+      <div class="block b4"><div class="bar"></div></div>
+      <div class="end"></div>
+    </main>
+    <script>
+      if (new URLSearchParams(location.search).has("redraw")) {
+        const pane = document.getElementById("pane");
+        pane.addEventListener("scroll", () => {
+          for (const bar of document.querySelectorAll(".bar")) {
+            bar.style.transition = "none";
+            bar.style.width = "0px";
+            void bar.offsetWidth;
+            bar.style.transition = "width 1500ms linear";
+            bar.style.width = "";
+          }
+        });
+      }
+    </script>
+  </body>
+</html>

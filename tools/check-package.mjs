@@ -39,7 +39,27 @@ try {
   assert.equal(output.ok, true);
   assert.ok(output.height >= 900);
   assert.ok(output.bytes > 0);
-  console.log("Published tarball installs and captures successfully.");
+  assert.equal(output.scroller?.kind, "document");
+  // The public API, imported by package name through the exports map, on a
+  // page the calling script launched itself.
+  const apiCheck = join(temp, "api-check.mjs");
+  writeFileSync(apiCheck, `
+    import { chromium } from "playwright";
+    import { captureOnPage, captureFullPage, EXIT } from "@craigcossairt/longshot";
+    if (captureFullPage !== captureOnPage || EXIT.HOST !== 7) throw new Error("unexpected API exports");
+    const browser = await chromium.launch();
+    try {
+      const page = await browser.newPage({ viewport: { width: 400, height: 300 } });
+      await page.goto(${JSON.stringify(pathToFileURL(fixture).href)});
+      const shot = await captureOnPage(page);
+      if (!(shot.height >= 900) || shot.scroller.kind !== "document" || page.isClosed()) throw new Error("API capture failed");
+      console.log(JSON.stringify({ ok: true, height: shot.height }));
+    } finally {
+      await browser.close();
+    }
+  `);
+  assert.equal(JSON.parse(run([apiCheck])).ok, true);
+  console.log("Published tarball installs and captures successfully (command and API).");
 } finally {
   rmSync(temp, { recursive: true, force: true });
 }

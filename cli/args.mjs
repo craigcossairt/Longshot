@@ -1,3 +1,5 @@
+import { normalizeAllowHost } from "./host-guard.mjs";
+
 export const EXIT = {
   OK: 0,
   CAPTURE: 1,
@@ -5,7 +7,21 @@ export const EXIT = {
   TARGET: 3,
   BROWSER: 4,
   DIFF: 5,
+  WAIT: 6,
+  HOST: 7,
 };
+
+export const GROW_MAX_DEFAULT = 8192;
+export const WAIT_TIMEOUT_DEFAULT = 30000;
+
+// A hide selector goes into a stylesheet as `<selector> { display: none }`.
+// Characters that could close the rule or open a comment are refused.
+export function validHideSelector(value) {
+  const text = String(value ?? "").trim();
+  if (!text) return "--hide selector is empty";
+  if (/[{};]|\/\*|\*\/|</.test(text)) return `--hide selector may not contain { } ; < or comments: ${JSON.stringify(text)}`;
+  return null;
+}
 
 const DEVICES = {
   mobile: { width: 390, height: 844, scale: 2 },
@@ -14,7 +30,8 @@ const DEVICES = {
 };
 
 const FORMATS = new Set(["png", "jpeg", "webp", "avif", "pdf"]);
-const ENGINES = new Set(["tiled", "native"]);
+const ENGINES = new Set(["tiled", "native", "grow"]);
+const SCHEMES = new Set(["light", "dark"]);
 const CHANNELS = new Set(["chrome", "msedge", "chromium"]);
 
 function fail(error) {
@@ -43,7 +60,18 @@ export function parseArgs(argv) {
     overflow: true,
     baseline: null,
     help: false,
+    storageState: null,
+    colorScheme: null,
+    reducedMotion: false,
+    hide: [],
+    waitStable: 0,
+    waitTimeout: WAIT_TIMEOUT_DEFAULT,
+    allowHosts: [],
+    wholeShell: false,
+    growMax: GROW_MAX_DEFAULT,
   };
+  const waits = [];
+  let growMaxSet = false;
 
   while (raw.length) {
     const arg = raw.shift();
@@ -65,6 +93,14 @@ export function parseArgs(argv) {
     }
     if (arg === "--no-overflow") {
       options.overflow = false;
+      continue;
+    }
+    if (arg === "--reduced-motion") {
+      options.reducedMotion = true;
+      continue;
+    }
+    if (arg === "--whole-shell") {
+      options.wholeShell = true;
       continue;
     }
     if (!arg.startsWith("--")) return fail(`Unexpected argument: ${arg}`);
@@ -107,7 +143,41 @@ export function parseArgs(argv) {
         break;
       }
       case "wait":
-        options.wait = value;
+        waits.push(value);
+        break;
+      case "wait-stable":
+      case "wait-timeout":
+      case "grow-max": {
+        const n = Number(value);
+        if (!Number.isInteger(n) || n <= 0) return fail(`--${key} must be a positive whole number`);
+        if (key === "wait-stable") options.waitStable = n;
+        else if (key === "wait-timeout") options.waitTimeout = n;
+        else {
+          options.growMax = n;
+          growMaxSet = true;
+        }
+        break;
+      }
+      case "storage-state":
+        options.storageState = value;
+        break;
+      case "color-scheme":
+        if (!SCHEMES.has(value)) return fail("--color-scheme must be light or dark");
+        options.colorScheme = value;
+        break;
+      case "hide": {
+        const problem = validHideSelector(value);
+        if (problem) return fail(problem);
+        options.hide.push(value.trim());
+        break;
+      }
+      case "allow-host":
+        try {
+          normalizeAllowHost(value);
+        } catch (error) {
+          return fail(`--${error.message}`);
+        }
+        options.allowHosts.push(value);
         break;
       case "format":
         if (!FORMATS.has(value)) return fail("--format must be png, jpeg, webp, avif, or pdf");
@@ -131,12 +201,22 @@ export function parseArgs(argv) {
     }
   }
 
+  if (waits.length) options.wait = waits;
+
   if (options.help) return { ok: true, options };
 
   if (!options.url) return fail("--url is required");
 
   const modes = [options.fullPage, Boolean(options.selector), Boolean(options.region)].filter(Boolean);
   if (modes.length > 1) return fail("Use only one of --full-page, --selector, or --region");
+  if (options.storageState && options.cdp) {
+    return fail("--storage-state cannot be combined with --cdp");
+  }
+  if (options.wholeShell && !(options.fullPage && options.engine === "tiled")) {
+    return fail("--whole-shell needs --full-page with the tiled engine");
+  }
+  if (options.engine === "grow" && !options.fullPage) return fail("--engine grow needs --full-page");
+  if (growMaxSet && options.engine !== "grow") return fail("--grow-max applies only to --engine grow");
 
   const device = DEVICES[options.device];
   options.viewport = {
@@ -159,22 +239,38 @@ Options:
   --full-page                 Scroll-and-stitch the whole page (default: current viewport).
   --selector <css>            Capture one element's bounding box.
   --region x,y,w,h            Capture a CSS-pixel rectangle of the viewport.
-  --engine tiled|native       tiled (default) matches the extension and hides stickies after tile 1.
+  --engine tiled|native|grow  tiled (default) matches the extension and hides stickies after tile 1.
                               native uses Playwright fullPage: faster, repeats sticky chrome.
+                              grow enlarges the viewport until the page or pane hides nothing,
+                              then takes one screenshot (for pages that redraw on scroll).
+  --grow-max <px>             Height cap for --engine grow (default ${GROW_MAX_DEFAULT}). Warns when reached.
+  --whole-shell               With an overflow pane, keep the frame around it (sidebar, nav rail)
+                              once and the pane at full height. Default crops to the pane.
   --device mobile|tablet|desktop
   --width <n> --height <n> --scale <n>
-  --wait <ms|selector>        Delay or wait for a selector before capturing.
+  --wait <ms|selector>        Delay or wait for a selector before capturing. Repeatable; runs in order.
+  --wait-stable <ms>          After --wait, require fonts ready and no DOM or scroller size change
+                              for this long. Exit 6 if that does not happen within --wait-timeout.
+  --wait-timeout <ms>         Limit for --wait-stable (default ${WAIT_TIMEOUT_DEFAULT}).
+  --color-scheme light|dark   Emulate prefers-color-scheme.
+  --reduced-motion            Emulate prefers-reduced-motion: reduce.
+  --hide <css>                Hide matching elements (display: none) while capturing. Repeatable.
+  --allow-host <host[:port]>  Refuse to capture unless the URL, every redirect, and the final URL
+                              are on this host. Repeatable. A guard against mistakes, not a sandbox.
   --format png|jpeg|webp|avif|pdf
   --max-bytes <n>             Re-encode / downscale to a byte budget.
   --out <path>                Output file. Defaults to a slug in the current directory.
   --cdp <wsUrl>               Attach to an already-running Chrome (logged-in pages).
+  --storage-state <file>      Start signed in from a Playwright storageState JSON file.
+                              Not combinable with --cdp. Contents are never printed.
   --baseline <path.json>      Compare this capture to a prior verdict. Exit 5 on change.
   --channel chrome|msedge|chromium   Default chrome (installed browser, not a download).
   --headed                    Show the browser.
   --overflow / --no-overflow  Scroll a main overflow pane when the page itself does not
                               (default on, same as the extension setting).
 
-Exit codes: 0 ok, 1 capture failed, 2 bad arguments, 3 selector not found, 4 browser launch failed, 5 differs from baseline.
+Exit codes: 0 ok, 1 capture failed, 2 bad arguments, 3 selector not found, 4 browser launch failed, 5 differs from baseline,
+            6 page did not settle (--wait-stable), 7 host not allowed (--allow-host).
 
 JSON goes to stdout. Progress goes to stderr.
 `;

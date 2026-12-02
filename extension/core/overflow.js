@@ -42,6 +42,7 @@ export function bindOverflowCapture(policy) {
   let orig = null;
   let windowOrig = null;
   let scrollGeneration = 0;
+  let kind = null;
 
   function cropRect(target) {
     const r = target.getBoundingClientRect();
@@ -152,6 +153,7 @@ export function bindOverflowCapture(policy) {
     scrollGeneration += 1;
     el = null;
     orig = null;
+    kind = null;
     const doc = globalThis.document;
     const vw = globalThis.innerWidth;
     const vh = globalThis.innerHeight;
@@ -163,6 +165,7 @@ export function bindOverflowCapture(policy) {
       const target = findScrollerWithin(overlay, 1);
       if (!target) return { kind: "modal", fits: true };
       el = target;
+      kind = "modal";
       orig = { x: el.scrollLeft, y: el.scrollTop };
       el.scrollLeft = 0;
       el.scrollTop = 0;
@@ -220,6 +223,7 @@ export function bindOverflowCapture(policy) {
     });
     if (!best) return null;
     el = best;
+    kind = "pane";
     orig = { x: el.scrollLeft, y: el.scrollTop };
     try {
       el.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -291,5 +295,35 @@ export function bindOverflowCapture(policy) {
     return Boolean(el);
   }
 
-  globalThis.__longshotOverflow = { find, scroll, reset, active };
+  function label(node) {
+    const esc = globalThis.CSS?.escape || ((s) => String(s).replace(/[^\w-]/g, "\\$&"));
+    let text = node.tagName.toLowerCase();
+    if (node.id) text += `#${esc(node.id)}`;
+    const classes = typeof node.className === "string" ? node.className.trim().split(/\s+/).filter(Boolean) : [];
+    for (const name of classes.slice(0, 2)) text += `.${esc(name)}`;
+    return text;
+  }
+
+  // Describes the scroller chosen by the last find(), for result metadata.
+  function describe() {
+    if (!el) return null;
+    return {
+      kind: kind || "pane",
+      element: label(el),
+      scrollHeight: el.scrollHeight,
+      clientHeight: el.clientHeight,
+    };
+  }
+
+  function metrics() {
+    if (!el) return null;
+    return {
+      scrollWidth: el.scrollWidth,
+      scrollHeight: el.scrollHeight,
+      clientWidth: el.clientWidth,
+      clientHeight: el.clientHeight,
+    };
+  }
+
+  globalThis.__longshotOverflow = { find, scroll, reset, active, describe, metrics };
 }

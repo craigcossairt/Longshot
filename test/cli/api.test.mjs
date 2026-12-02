@@ -1,0 +1,453 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { after, before, describe, it } from "node:test";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { chromium } from "playwright";
+import { captureFullPage, captureOnPage, compareVerdict, EXIT } from "@craigcossairt/longshot";
+import { capture } from "../../cli/playwright-adapter.mjs";
+import { countNear, decodePng, near, pixel } from "../helpers/png.mjs";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
+const fixture = (name, query = "") => `${pathToFileURL(join(root, "test/fixtures", name)).href}${query}`;
+const channel = process.env.LONGSHOT_CHANNEL || "chrome";
+const tmp = mkdtempSync(join(tmpdir(), "longshot-api-"));
+
+const RED = [210, 75, 64];
+const BLUE = [52, 86, 171];
+const GREEN_END = [47, 111, 79];
+const NAV = [196, 85, 74];
+const NAV_ITEM = [250, 220, 120];
+const NAV_FOOT = [120, 200, 140];
+const TOP = [40, 44, 52];
+const BAR = [255, 200, 0];
+const MAGENTA = [255, 0, 255];
+const CHART = [30, 120, 220];
+
+let browser;
+before(async () => {
+  const launch = { headless: true };
+  if (channel !== "chromium") launch.channel = channel;
+  browser = await chromium.launch(launch);
+});
+after(async () => {
+  await browser?.close();
+  rmSync(tmp, { recursive: true, force: true });
+});
+
+// A Page as another Playwright install would hand it over: every Playwright
+// object Longshot sees (page, context, CDP session, locator, response) is a
+// stand-in with the same methods but no relation to this install's classes,
+// so any instanceof check in Longshot would fail. Objects passed back into
+// Playwright are unwrapped, as the caller's own install would accept its own.
+function foreign(real) {
+  const wrapped = new WeakMap();
+  const unwrap = new WeakMap();
+  // Channel objects carry a _guid; locators are the one plain wrapper Longshot uses.
+  const isPlaywright = (value) => value && typeof value === "object" && !Buffer.isBuffer(value) &&
+    (typeof value._guid === "string" || (typeof value.first === "function" && typeof value.count === "function"));
+  const out = (value) => {
+    if (value && typeof value.then === "function") return value.then(out);
+    if (!isPlaywright(value)) return value;
+    if (!wrapped.has(value)) {
+      const stand = new Proxy(Object.create(null), {
+        get(_, key) {
+          const member = value[key];
+          if (typeof member !== "function") return member;
+          return (...args) => out(member.apply(value, args.map((arg) => unwrap.get(arg) ?? arg)));
+        },
+      });
+      wrapped.set(value, stand);
+      unwrap.set(stand, value);
+    }
+    return wrapped.get(value);
+  };
+  const page = out(real);
+  assert.equal(Object.getPrototypeOf(page), null);
+  return page;
+}
+
+async function openPage(url, viewport = { width: 800, height: 600 }) {
+  const context = await browser.newContext({ viewport, deviceScaleFactor: 1 });
+  const page = await context.newPage();
+  if (url) await page.goto(url);
+  return { context, page };
+}
+
+// Everything captureOnPage is allowed to touch, so a test can prove it put it back.
+async function pageState(page) {
+  return page.evaluate(() => {
+    const pane = document.getElementById("pane");
+    return {
+      url: location.href,
+      scrollX: window.scrollX,
+      scrollY: window.scrollY,
+      paneTop: pane ? pane.scrollTop : null,
+      scrollBehavior: getComputedStyle(document.documentElement).scrollBehavior,
+      overlayDisplay: document.querySelector("dev-overlay") ? getComputedStyle(document.querySelector("dev-overlay")).display : null,
+      globals: Object.keys(globalThis).filter((key) => key.startsWith("__longshot")),
+      inlineVisibility: [...document.querySelectorAll("[style*='visibility']")].length,
+    };
+  });
+}
+
+describe("public API surface", () => {
+  it("exports captureOnPage and its captureFullPage alias from the package name", () => {
+    assert.equal(typeof captureOnPage, "function");
+    assert.equal(captureFullPage, captureOnPage);
+    assert.equal(EXIT.WAIT, 6);
+    assert.equal(EXIT.HOST, 7);
+  });
+
+  it("does not load playwright on the API path", () => {
+    const script = `
+      import { registerHooks } from "node:module";
+      registerHooks({
+        resolve(specifier, context, next) {
+          if (specifier === "playwright" || specifier.startsWith("playwright/") || specifier.startsWith("playwright-core")) {
+            throw new Error("API path imported " + specifier);
+          }
+          return next(specifier, context);
+        },
+      });
+      const api = await import("@craigcossairt/longshot");
+      console.log(typeof api.captureOnPage);
+    `;
+    const run = spawnSync(process.execPath, ["--input-type=module", "-e", script], { cwd: root, encoding: "utf8" });
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.stdout.trim(), "function");
+  });
+
+  it("rejects something that is not a page before doing anything", async () => {
+    await assert.rejects(captureOnPage({}), (error) => error instanceof TypeError && /Playwright Page/.test(error.message));
+    await assert.rejects(captureOnPage(null), TypeError);
+  });
+
+  it("rejects bad options before touching the page", async () => {
+    const { context, page } = await openPage(fixture("dev-overlay.html"));
+    try {
+      const calls = [];
+      const spy = new Proxy(page, {
+        get: (t, k) => {
+          const v = t[k];
+          return typeof v === "function" ? (...args) => { calls.push(k); return v.apply(t, args); } : v;
+        },
+      });
+      for (const options of [{ hide: ["x{}"] }, { allowHosts: ["https://x.test"] }, { allowHosts: [] }, { engine: "warp" }, { format: "bmp" }, { colorScheme: "sepia" }, { waitStable: -1 }]) {
+        await assert.rejects(captureOnPage(spy, options), (error) => error.code === EXIT.ARGS, JSON.stringify(options));
+      }
+      assert.deepEqual(calls.filter((k) => ["evaluate", "screenshot", "goto", "emulateMedia", "setViewportSize"].includes(k)), []);
+    } finally {
+      await context.close();
+    }
+  });
+});
+
+describe("captureOnPage on a page the caller owns", { timeout: 240000 }, () => {
+  it("follows the inner pane, reports it, and leaves the page as it found it", async () => {
+    const { context, page } = await openPage(fixture("app-shell.html"));
+    try {
+      await page.evaluate(() => { document.getElementById("pane").scrollTop = 300; });
+      const before = await pageState(page);
+      const pagesBefore = context.pages().length;
+      const contextsBefore = browser.contexts().length;
+      let navigations = 0;
+      page.on("framenavigated", (frame) => { if (frame === page.mainFrame()) navigations++; });
+
+      const result = await captureOnPage(foreign(page));
+
+      assert.equal(navigations, 0, "navigated without a url");
+      assert.equal(page.isClosed(), false);
+      assert.equal(context.pages().length, pagesBefore);
+      assert.equal(browser.contexts().length, contextsBefore, "launched or opened a context");
+      assert.deepEqual(page.viewportSize(), { width: 800, height: 600 });
+      assert.deepEqual(await pageState(page), before);
+
+      assert.equal(result.path, undefined, "wrote a file without out");
+      assert.ok(Buffer.isBuffer(result.buffer));
+      assert.deepEqual([result.width, result.height], [600, 2100]);
+      assert.equal(result.finalUrl, before.url);
+      assert.deepEqual(result.scroller, { kind: "pane", element: "main#pane", scrollHeight: 2100, clientHeight: 552 });
+      assert.deepEqual(result.verdict.scroller, result.scroller);
+      assert.equal(result.verdict.finalUrl, before.url);
+      const png = decodePng(result.buffer);
+      assert.ok(near(pixel(png, 300, 200), RED));
+      assert.ok(near(pixel(png, 300, 600), BLUE));
+      assert.ok(near(pixel(png, 300, 2050), GREEN_END));
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("matches the CLI camera for the same page", async () => {
+    const cli = await capture({
+      url: fixture("app-shell.html"), fullPage: true, engine: "tiled", overflow: true, device: "desktop",
+      width: 800, height: 600, scale: 1, format: "png", maxBytes: 0, out: join(tmp, "cli-shell.png"),
+      channel, headed: false, selector: null, region: null, wait: 200, cdp: null,
+      viewport: { width: 800, height: 600, scale: 1 },
+    });
+    const { context, page } = await openPage(fixture("app-shell.html"));
+    try {
+      await page.waitForTimeout(200);
+      const api = await captureOnPage(page, { out: join(tmp, "api-shell.png") });
+      assert.equal(existsSync(api.path), true);
+      const cmp = compareVerdict(api.verdict, { ...cli, finalUrl: cli.finalUrl, scroller: cli.scroller, grid: 8 });
+      assert.equal(cmp.divergesFromBaseline, false, cmp.reasons.join("; "));
+      assert.deepEqual(cli.scroller, api.scroller);
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("reports the document as the scroller when the page itself scrolls", async () => {
+    const { context, page } = await openPage(fixture("sticky.html"));
+    try {
+      const result = await captureOnPage(page);
+      assert.equal(result.scroller.kind, "document");
+      assert.equal(result.scroller.element, "html");
+      assert.ok(result.scroller.scrollHeight > result.scroller.clientHeight);
+      const viewportOnly = await captureOnPage(page, { fullPage: false });
+      assert.equal(viewportOnly.scroller, null);
+      assert.equal(viewportOnly.engine, "viewport");
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("restores scroll, styles, hidden elements and globals when the capture fails", async () => {
+    const { context, page } = await openPage(fixture("dev-overlay.html"));
+    try {
+      await page.evaluate(() => window.scrollTo(0, 500));
+      const before = await pageState(page);
+      await assert.rejects(captureOnPage(page, { hide: ["dev-overlay"], maxBytes: 1 }), /max-bytes|maxBytes/);
+      assert.deepEqual(await pageState(page), before);
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("restores the pane position after a whole-shell capture fails", async () => {
+    const { context, page } = await openPage(fixture("app-shell.html"));
+    try {
+      await page.evaluate(() => { document.getElementById("pane").scrollTop = 450; });
+      const before = await pageState(page);
+      await assert.rejects(captureOnPage(page, { wholeShell: true, maxBytes: 1 }));
+      assert.deepEqual(await pageState(page), before);
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("navigates only when given a url, and reports the final URL", async () => {
+    const { context, page } = await openPage(null);
+    try {
+      const target = fixture("sticky.html", "#top");
+      const result = await captureOnPage(page, { url: target, fullPage: false });
+      assert.equal(page.url(), target);
+      assert.equal(result.finalUrl, target);
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("captures light and dark on the same page", async () => {
+    const { context, page } = await openPage(fixture("scheme.html"));
+    try {
+      const light = decodePng((await captureOnPage(page, { fullPage: false, colorScheme: "light" })).buffer);
+      const dark = decodePng((await captureOnPage(page, { fullPage: false, colorScheme: "dark", reducedMotion: true })).buffer);
+      assert.ok(near(pixel(light, 400, 300), [250, 250, 250]), `light ${pixel(light, 400, 300)}`);
+      assert.ok(near(pixel(dark, 400, 300), [17, 17, 17]), `dark ${pixel(dark, 400, 300)}`);
+      assert.ok(near(pixel(light, 50, 50), [200, 0, 0]));
+      assert.ok(near(pixel(dark, 50, 50), [0, 200, 0]), "reduced motion");
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("hides a named dev overlay through the inspector sheet, then shows it again", async () => {
+    const { context, page } = await openPage(fixture("dev-overlay.html"));
+    try {
+      const shown = decodePng((await captureOnPage(page)).buffer);
+      assert.ok(countNear(shown, MAGENTA, 4) > 1000, "fixture overlay is visible without --hide");
+      const hidden = decodePng((await captureOnPage(page, { hide: ["dev-overlay"] })).buffer);
+      assert.equal(countNear(hidden, MAGENTA, 4), 0);
+      assert.equal((await pageState(page)).overlayDisplay, "block");
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("refuses a hide selector the page cannot parse, without capturing", async () => {
+    const { context, page } = await openPage(fixture("dev-overlay.html"));
+    try {
+      const before = await pageState(page);
+      await assert.rejects(captureOnPage(page, { hide: ["::nonsense("] }), (error) => error.code === EXIT.ARGS);
+      assert.deepEqual(await pageState(page), before);
+    } finally {
+      await context.close();
+    }
+  });
+});
+
+describe("waiting for client-drawn content", { timeout: 240000 }, () => {
+  it("captures an empty chart without waiting (the fixture is meaningful)", async () => {
+    const { context, page } = await openPage(fixture("chart-late.html"));
+    try {
+      const png = decodePng((await captureOnPage(page, { fullPage: false })).buffer);
+      assert.equal(countNear(png, CHART, 8), 0);
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("waits for the chart with waitStable", async () => {
+    const { context, page } = await openPage(fixture("chart-late.html"));
+    try {
+      const result = await captureOnPage(page, { fullPage: false, waitStable: 1000 });
+      const png = decodePng(result.buffer);
+      // Tallest bar reaches y=150 once fully drawn.
+      assert.ok(near(pixel(png, 140 + 140 + 50, 155), CHART), `top of tallest bar ${pixel(png, 330, 155)}`);
+      assert.equal(await page.evaluate(() => document.getElementById("chart").dataset.ready), "1");
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("runs waits in order, a selector then a delay", async () => {
+    const { context, page } = await openPage(fixture("chart-late.html"));
+    try {
+      const result = await captureOnPage(page, { fullPage: false, wait: ["#chart[data-ready]", 50] });
+      assert.ok(near(pixel(decodePng(result.buffer), 330, 155), CHART));
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("fails with the wait exit code when the page never settles", async () => {
+    const { context, page } = await openPage(fixture("chart-late.html", "?ticker=1"));
+    try {
+      const before = await pageState(page);
+      const started = Date.now();
+      await assert.rejects(
+        captureOnPage(page, { fullPage: false, waitStable: 500, waitTimeout: 2000 }),
+        (error) => error.code === EXIT.WAIT && error.reason === "wait-stable-timeout" && /2000/.test(error.message),
+      );
+      assert.ok(Date.now() - started < 10000, "timed out promptly");
+      assert.deepEqual(await pageState(page), before);
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("still times out when the page has replaced setTimeout", async () => {
+    const { context, page } = await openPage(fixture("chart-late.html", "?stubtimers=1"));
+    try {
+      const started = Date.now();
+      await assert.rejects(
+        captureOnPage(page, { fullPage: false, waitStable: 300, waitTimeout: 1000 }),
+        (error) => error.code === EXIT.WAIT && error.reason === "wait-stable-timeout",
+      );
+      assert.ok(Date.now() - started < 15000, "Node-side deadline fired");
+    } finally {
+      await context.close();
+    }
+  });
+});
+
+describe("app shells with an inner pane", { timeout: 240000 }, () => {
+  function assertShell(png) {
+    assert.deepEqual([png.width, png.height], [800, 2148]);
+    assert.ok(near(pixel(png, 400, 20), TOP), `top bar once ${pixel(png, 400, 20)}`);
+    assert.ok(near(pixel(png, 100, 84), NAV_ITEM), `nav item ${pixel(png, 100, 84)}`);
+    assert.ok(near(pixel(png, 100, 1000), NAV), `nav rail continues ${pixel(png, 100, 1000)}`);
+    assert.ok(near(pixel(png, 100, 2148 - 32), NAV_FOOT), `nav footer at the bottom ${pixel(png, 100, 2116)}`);
+    assert.equal(countNear(png, TOP, 4) >= 800 * 48 * 0.95 && countNear(png, TOP, 4) <= 800 * 48 * 1.05, true, "top bar drawn once");
+    for (let i = 0; i < 5; i++) {
+      assert.ok(near(pixel(png, 500, 48 + 400 * i + 200), i % 2 ? BLUE : RED), `block ${i}`);
+    }
+    assert.ok(near(pixel(png, 500, 48 + 2050), GREEN_END), "end of pane");
+  }
+
+  it("keeps the frame once with wholeShell", async () => {
+    const { context, page } = await openPage(fixture("app-shell.html"));
+    try {
+      const result = await captureOnPage(page, { wholeShell: true });
+      assertShell(decodePng(result.buffer));
+      assert.equal(result.scroller.kind, "pane");
+      assert.equal(result.engine, "tiled");
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("grows the viewport for a pane that redraws on scroll, then restores it", async () => {
+    const { context, page } = await openPage(fixture("app-shell.html", "?redraw=1"));
+    try {
+      const result = await captureOnPage(page, { engine: "grow" });
+      const png = decodePng(result.buffer);
+      assertShell(png);
+      for (let i = 0; i < 5; i++) {
+        assert.ok(near(pixel(png, 760, 48 + 400 * i + 40), BAR), `bar ${i} fully drawn ${pixel(png, 760, 48 + 400 * i + 40)}`);
+      }
+      assert.equal(result.engine, "grow");
+      assert.equal(result.tiles, 1);
+      assert.deepEqual(result.warnings, []);
+      assert.deepEqual(result.scroller, { kind: "pane", element: "main#pane", scrollHeight: 2100, clientHeight: 552 });
+      assert.deepEqual(page.viewportSize(), { width: 800, height: 600 });
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("stops growing at the cap and warns", async () => {
+    const { context, page } = await openPage(fixture("app-shell.html"));
+    try {
+      const result = await captureOnPage(page, { engine: "grow", growMax: 1000 });
+      assert.equal(result.height, 1000);
+      assert.equal(result.warnings.length, 1);
+      assert.match(result.warnings[0], /cap 1000/);
+      assert.match(result.warnings[0], /1148px still hidden/);
+      assert.deepEqual(page.viewportSize(), { width: 800, height: 600 });
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("refuses to grow a page without a fixed viewport", async () => {
+    const context = await browser.newContext({ viewport: null });
+    try {
+      const page = await context.newPage();
+      await page.goto(fixture("app-shell.html"));
+      await assert.rejects(captureOnPage(page, { engine: "grow" }), (error) => error.code === EXIT.ARGS && /viewport/.test(error.message));
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("sets and restores a viewport only when asked", async () => {
+    const { context, page } = await openPage(fixture("app-shell.html"));
+    try {
+      const result = await captureOnPage(page, { viewport: { width: 1000, height: 700 } });
+      assert.equal(result.width, 800, "pane is 1000 - 200 wide");
+      assert.deepEqual(page.viewportSize(), { width: 800, height: 600 });
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("writes a file only when out is given, and never over an existing name", async () => {
+    const { context, page } = await openPage(fixture("app-shell.html"));
+    try {
+      const out = join(tmp, "named.png");
+      const first = await captureOnPage(page, { out });
+      const second = await captureOnPage(page, { out });
+      assert.equal(first.path, out);
+      assert.notEqual(second.path, out);
+      assert.deepEqual(readFileSync(first.path), first.buffer);
+    } finally {
+      await context.close();
+    }
+  });
+});
