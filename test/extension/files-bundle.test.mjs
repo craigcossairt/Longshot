@@ -240,3 +240,98 @@ it("Files keeps notes, searches title, page and note, and exports a bundle with 
     await ext.context.close();
   }
 });
+
+it("Files keeps notes through re-renders, slow saves and failed saves", { timeout: 300000 }, async () => {
+  const ext = await launchExtension();
+  try {
+    const { page, ids } = await seedMany(ext, [
+      { title: "Alpha screen", url: "https://example.test/alpha" },
+      { title: "Beta screen", url: "https://example.test/beta" },
+    ]);
+    const [alpha, beta] = ids;
+    const errors = []; page.on("pageerror", (e) => errors.push(e.message));
+    await page.goto(ext.extUrl("files.html"));
+    await page.waitForSelector(`tr[data-id="${alpha}"]`);
+    await page.evaluate(() => {
+      // A readwrite transaction kept busy makes every note write wait behind it.
+      window.holdDb = () => new Promise((ready) => {
+        const req = indexedDB.open("longshot-history");
+        req.onsuccess = () => {
+          const db = req.result;
+          const store = db.transaction(["captures"], "readwrite").objectStore("captures");
+          window.held = true;
+          const spin = () => { if (window.held) store.count().onsuccess = spin; else db.close(); };
+          spin();
+          ready();
+        };
+      });
+      window.releaseDb = () => { window.held = false; };
+      // Throwing in a request handler aborts the transaction, as a full disk would.
+      const put = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function (...args) {
+        if (window.failPut) throw new DOMException("disk full (test)", "QuotaExceededError");
+        return put.apply(this, args);
+      };
+    });
+    const note = (id) => page.locator(`tr[data-id="${id}"] .note`);
+    const stored = (id, text, what) => until(page, async ({ id, text }) =>
+      (await (await import("./history.js")).longshotHistoryGet(id)).note === text, { id, text }, what);
+
+    // A save still waiting when search and Select all rebuild the rows.
+    await page.evaluate(() => window.holdDb());
+    await note(alpha).fill("first");
+    await note(alpha).press("Enter");
+    await page.locator("#search").fill("alpha");
+    await page.locator("#search").fill("");
+    await page.locator("#selectAll").check();
+    assert.equal(await note(alpha).inputValue(), "first", "the rebuilt row shows the note being saved");
+    await page.evaluate(() => window.releaseDb());
+    await stored(alpha, "first", "the first note to save");
+    assert.equal(await note(alpha).inputValue(), "first");
+
+    // A, B, then A again while B's write waits: A must be the one stored.
+    await page.evaluate(() => window.holdDb());
+    await note(alpha).fill("second");
+    await note(alpha).press("Enter");
+    await note(alpha).fill("first");
+    await note(alpha).press("Enter");
+    await page.evaluate(() => window.releaseDb());
+    await stored(alpha, "first", "the last value typed to be stored");
+
+    // A note that fails to save stops the bundle, and the next try saves it.
+    await interceptDownloads(page);
+    await page.evaluate(() => { window.failPut = true; });
+    await note(beta).fill("third");
+    await note(beta).press("Enter");
+    await page.waitForSelector(`tr[data-id="${beta}"] .note.note-error`);
+    await page.locator("#bundleBtn").click();
+    await until(page, () => document.getElementById("count").textContent.startsWith(
+      "Could not export bundle: the note for Beta screen did not save"), null, "the bundle to refuse");
+    assert.equal(await page.evaluate(() => window.exported.length), 0, "nothing exported with an unsaved note");
+    await page.evaluate(() => { window.failPut = false; });
+    await page.locator("#bundleBtn").click();
+    await page.waitForFunction(() => window.exported.length === 3);
+    assert.equal(await storedNote(page, beta), "third");
+    assert.equal(await page.locator(".note.note-error").count(), 0);
+    const index = await page.evaluate(() => window.exported[2].text);
+    assert.ok(index.includes("Note: first") && index.includes("Note: third"), index);
+
+    // Two Downloads bundles in the same second go to separate folders.
+    const folders = await page.evaluate(async (id) => {
+      const { exportBundle } = await import("./bundle.js");
+      const record = await (await import("./history.js")).longshotHistoryGet(id);
+      const now = new Date(2026, 0, 2, 3, 4, 5);
+      return [(await exportBundle([record], now)).folder, (await exportBundle([record], now)).folder];
+    }, alpha);
+    assert.deepEqual(folders, ["Longshot/longshot-bundle-2026-01-02-030405", "Longshot/longshot-bundle-2026-01-02-030405-2"]);
+
+    // "---" or "===" under a note line would make that line a heading.
+    const guarded = await page.evaluate(async () => (await import("./bundle.js")).bundleIndex(
+      [{ record: { title: "A", width: 1, height: 1, note: "one\n---\ntwo\n===" }, file: "01-a.png" }], new Date(2026, 0, 2, 3, 4)));
+    assert.match(guarded, /Note: one\n {4}---\ntwo\n {4}===\n$/);
+    // The injected write failures surface as page errors; nothing else may.
+    assert.deepEqual(errors.filter((m) => m !== "disk full (test)"), []);
+  } finally {
+    await ext.context.close();
+  }
+});

@@ -39,37 +39,82 @@ function visibleItems() {
   return items.filter((item) => matches(item, query));
 }
 
+// Notes by capture id, kept apart from the rows so a re-render (search, Select
+// all, refresh) never loses what is typed or being saved:
+//   draft:  the text in the box, until it is saved (null when nothing is unsaved)
+//   queued: the last value sent to storage, so a save is skipped only when that
+//           exact value is already on its way
+//   error:  the last save's failure, cleared by the next successful save
+const notes = new Map();
+
+function noteState(id) {
+  if (!notes.has(id)) notes.set(id, { draft: null, queued: null, pending: Promise.resolve(), error: null });
+  return notes.get(id);
+}
+
+function storedNote(id) {
+  return items.find((item) => item.id === id)?.note || "";
+}
+
+function showNoteState(id) {
+  const state = noteState(id);
+  const input = [...rows.querySelectorAll(".note")].find((el) => el.dataset.id === id);
+  input?.classList.toggle("note-error", Boolean(state.error));
+}
+
+function saveNote(id) {
+  const state = noteState(id);
+  if (state.draft == null) return state.pending;
+  const value = state.draft.trim();
+  if (!state.error && value === (state.queued ?? storedNote(id))) return state.pending;
+  state.queued = value;
+  state.pending = state.pending.then(async () => {
+    try {
+      const text = await longshotHistorySetNote(id, value);
+      const item = items.find((entry) => entry.id === id);
+      if (item) {
+        if (text) item.note = text;
+        else delete item.note;
+      }
+      state.error = null;
+      if (state.draft?.trim() === value) state.draft = null;
+    } catch (error) {
+      // Forget the queued value so the next save (or Export bundle) tries again.
+      state.error = error;
+      state.queued = null;
+      count.textContent = `Could not save note: ${error?.message || error}`;
+    }
+    showNoteState(id);
+  });
+  return state.pending;
+}
+
 function noteInput(item) {
+  const state = noteState(item.id);
   const input = document.createElement("input");
   input.type = "text";
   input.className = "note";
+  input.dataset.id = item.id;
   input.maxLength = LONGSHOT_NOTE_MAX;
   input.placeholder = "Add a note";
-  input.value = item.note || "";
+  input.value = state.draft ?? item.note ?? "";
+  input.classList.toggle("note-error", Boolean(state.error));
   input.setAttribute("aria-label", `Note for ${item.title || "capture"}`);
-  let pending = Promise.resolve();
-  const save = () => {
-    const value = input.value.trim();
-    if (value === (item.note || "")) return pending;
-    pending = pending.then(() => longshotHistorySetNote(item.id, value)).then((text) => {
-      if (text) item.note = text;
-      else delete item.note;
-      input.classList.remove("note-error");
-    }).catch((error) => {
-      input.classList.add("note-error");
-      count.textContent = `Could not save note: ${error?.message || error}`;
-    });
-    return pending;
-  };
-  input.addEventListener("change", save);
+  input.addEventListener("input", () => {
+    state.draft = input.value;
+  });
+  input.addEventListener("change", () => {
+    state.draft = input.value;
+    void saveNote(item.id);
+  });
   input.addEventListener("keydown", (e) => {
     if (e.key === "Enter") input.blur();
     if (e.key === "Escape") {
-      input.value = item.note || "";
+      state.draft = null;
+      input.value = state.queued ?? storedNote(item.id);
       input.blur();
     }
   });
-  input.saveNote = save;
   return input;
 }
 
@@ -194,9 +239,18 @@ selectAll.addEventListener("change", () => {
   render();
 });
 
-// Notes being typed are saved before anything reads them.
-async function flushNotes() {
-  await Promise.all([...rows.querySelectorAll(".note")].map((input) => input.saveNote?.()));
+// Notes being typed, shown or hidden by the search, are saved before anything
+// reads them. Throws when one could not be saved, so nothing is exported with
+// an older note.
+async function flushNotes(ids) {
+  const active = document.activeElement;
+  if (active?.classList?.contains("note") && rows.contains(active)) noteState(active.dataset.id).draft = active.value;
+  await Promise.all(ids.map((id) => saveNote(id)));
+  const failed = ids.filter((id) => noteState(id).error);
+  if (failed.length) {
+    const titles = failed.map((id) => items.find((item) => item.id === id)?.title || "a capture");
+    throw new Error(`the note for ${titles.join(", ")} did not save (${noteState(failed[0]).error?.message || "unknown error"})`);
+  }
 }
 
 function chosenInOrder() {
@@ -223,7 +277,7 @@ downloadBtn.addEventListener("click", async () => {
 bundleBtn.addEventListener("click", async () => {
   bundleBtn.disabled = true;
   try {
-    await flushNotes();
+    await flushNotes(chosenInOrder().map((item) => item.id));
     const records = [];
     for (const chosenItem of chosenInOrder()) {
       const item = await longshotHistoryGet(chosenItem.id);
@@ -255,6 +309,7 @@ async function refresh() {
   items = await longshotHistoryList();
   const ids = new Set(items.map((item) => item.id));
   for (const id of selected) if (!ids.has(id)) selected.delete(id);
+  for (const id of notes.keys()) if (!ids.has(id)) notes.delete(id);
   render();
 }
 window.addEventListener("focus", () => {

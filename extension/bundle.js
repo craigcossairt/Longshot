@@ -32,10 +32,34 @@ export function bundleFileName(index, record, format) {
   return `${pad(index + 1)}-${slugify(record.title)}.${ext}`;
 }
 
-// Lines that begin with "#" in a note would become headings; indent them so
-// the index keeps one heading per capture.
+// A note line that begins with "#", or a line of only "=" or "-" under another
+// line, would become a heading; indent them so the index keeps one heading per
+// capture.
 function noteText(note) {
-  return String(note).split(/\r?\n/).map((line) => (/^\s*#/.test(line) ? `    ${line}` : line)).join("\n");
+  return String(note).split(/\r?\n/)
+    .map((line) => (/^\s*(#|=+\s*$|-+\s*$)/.test(line) ? `    ${line}` : line)).join("\n");
+}
+
+const LAST_BUNDLE = "longshot-last-bundle";
+
+// Downloads cannot tell whether a folder exists, and Chrome renames clashing
+// files one by one, which would leave an index pointing at another bundle's
+// images. Two exports in the same second (say from two Files tabs) take
+// name, name-2, name-3: the lock and the stored last name make that hold
+// across tabs.
+async function uniqueDownloadName(name) {
+  const pick = () => {
+    let last = null;
+    try {
+      last = JSON.parse(localStorage.getItem(LAST_BUNDLE) || "null");
+    } catch { /* unreadable: start afresh */ }
+    const n = last?.name === name ? last.n + 1 : 1;
+    try {
+      localStorage.setItem(LAST_BUNDLE, JSON.stringify({ name, n }));
+    } catch { /* storage blocked: Chrome's per-file renaming is all that is left */ }
+    return n === 1 ? name : `${name}-${n}`;
+  };
+  return globalThis.navigator?.locks ? navigator.locks.request("longshot-bundle-name", pick) : pick();
 }
 
 export function bundleIndex(entries, exportedAt) {
@@ -110,7 +134,8 @@ export async function exportBundle(records, now = new Date()) {
   }
   const settings = await getSettings();
   const base = downloadFolder(settings);
-  const prefix = base ? `${base}/${name}` : name;
+  const unique = await uniqueDownloadName(name);
+  const prefix = base ? `${base}/${unique}` : unique;
   // One prompt per file would be unusable for a bundle, so it always goes
   // straight to the Downloads subfolder.
   for (const { name: fileName, blob } of files) await downloadFile(blob, `${prefix}/${fileName}`, false);
