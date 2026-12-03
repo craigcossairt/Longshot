@@ -9,8 +9,8 @@ uploaded.
 ## Changed in the extension, CLI and API
 
 - **A pane must be at least half the window wide to stand in for the page.**
-  When the document does not scroll, a full-page capture follows an inner
-  scrolling pane. Until now any pane covering a quarter of the window would
+  When the document does not scroll, a full-page capture in the extension or
+  the CLI's tiled engine follows an inner scrolling pane (native never does). Until now any pane covering a quarter of the window would
   do, so on a dashboard with three columns, one scrolling box (a list of
   recent items, say) took the whole capture: the extension drew it below the
   top bar at the left edge, with the other columns gone and white space to the
