@@ -127,6 +127,12 @@ capture). A pane with a fixed height that does not follow the window is now
 captured at the original size with a warning, instead of growing to the cap.
 Details in [cli/README.md](cli/README.md#grow-options-in-the-api).
 
+New in 1.9.0, for `--engine grow` / `engine: "grow"`: the pane is chosen by
+how much it hides below, so a wide table inside it no longer takes its place
+and leaves the capture one screen tall. Grow also keeps going until every
+page-sized scroller (a sidebar whose links run past the window, say) shows
+its end, within `--grow-max`. Other engines choose panes as before.
+
 ## Privacy
 
 See [PRIVACY.md](PRIVACY.md). Screenshots are not uploaded. Feedback you send

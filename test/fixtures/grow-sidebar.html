@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Grow sidebar fixture</title>
+    <!--
+      For engine grow: the document never scrolls. Two full-height scrollers sit
+      side by side: a 240px sidebar of links and a content pane. Both are sized
+      in px at load, so a taller window shows more of each.
+      The content pane hides 1100px and ends in a 30px green band. The sidebar
+      hides 1150px; its last item is a 40px light green block (#last).
+      ?sidebar=fixed  the sidebar keeps its load-time height in px, so growing
+                      the window never shows more of it.
+    -->
+    <style>
+      html, body { margin: 0; height: 100%; overflow: hidden; font: 14px/1.4 sans-serif; }
+      body { display: grid; grid-template-columns: 240px 1fr; height: 100vh; }
+      #sidebar { overflow: auto; min-height: 0; background: rgb(196, 85, 74); }
+      #sidebar.fixed { align-self: start; }
+      #links { position: relative; }
+      #links a { display: block; height: 40px; color: rgb(255, 255, 255); }
+      #last { position: absolute; left: 0; right: 0; bottom: 0; height: 40px; background: rgb(120, 200, 140); }
+      #pane { overflow: auto; min-height: 0; background: rgb(244, 241, 234); }
+      #content { position: relative; background: rgb(52, 86, 171); }
+      #end { position: absolute; left: 0; right: 0; bottom: 0; height: 30px; background: rgb(47, 111, 79); }
+    </style>
+  </head>
+  <body>
+    <nav id="sidebar"><div id="links"><div id="last"></div></div></nav>
+    <main id="pane"><div id="content"><div id="end"></div></div></main>
+    <script>
+      const sidebar = document.getElementById("sidebar");
+      const pane = document.getElementById("pane");
+      if (new URLSearchParams(location.search).get("sidebar") === "fixed") {
+        sidebar.style.height = sidebar.clientHeight + "px";
+        sidebar.classList.add("fixed");
+      }
+      document.getElementById("content").style.height = pane.clientHeight + 1100 + "px";
+      const links = document.getElementById("links");
+      links.style.height = sidebar.clientHeight + 1150 + "px";
+      for (let i = 0; i < 40; i++) {
+        const a = document.createElement("a");
+        a.href = "#" + i;
+        a.textContent = "Link " + (i + 1);
+        links.insertBefore(a, links.lastElementChild);
+      }
+    </script>
+  </body>
+</html>

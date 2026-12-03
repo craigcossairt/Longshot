@@ -58,3 +58,22 @@ describe("pickOverflowScroller", () => {
     assert.equal(overflowScore(almost, viewport), 0);
   });
 });
+
+describe("vertical overflow policy (engine grow)", () => {
+  const page = { scrollWidth: 1280, scrollHeight: 800 };
+  // A full-height pane hiding 1000px, and a wide table's scroller inside it.
+  const pane = { scrollWidth: 1265, scrollHeight: 1800, clientWidth: 1265, clientHeight: 800 };
+  const table = { scrollWidth: 5265, scrollHeight: 485, clientWidth: 1265, clientHeight: 485 };
+
+  it("is off by default, so sideways overflow still counts", () => {
+    assert.equal(OVERFLOW_POLICY.vertical, false);
+    assert.equal(pickOverflowScroller({ page, candidates: [pane, table], viewport }), table);
+  });
+
+  it("scores hidden height only when set", () => {
+    const policy = { ...OVERFLOW_POLICY, vertical: true };
+    assert.equal(overflowScore(table, viewport, policy), 0);
+    assert.equal(pageScrollScore({ scrollWidth: 5000, scrollHeight: 800 }, viewport, policy), 0);
+    assert.equal(pickOverflowScroller({ page, candidates: [pane, table], viewport }, policy), pane);
+  });
+});

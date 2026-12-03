@@ -144,8 +144,9 @@ to the pane. Two other choices:
   stitches the pane at full height inside it. The frame is lengthened at its
   most uniform band beside the pane, so items pinned to the top and bottom of a
   nav rail stay at the top and bottom.
-- `--engine grow` makes the viewport taller until neither the document nor the
-  pane hides anything, then takes one screenshot. Nothing scrolls, so charts
+- `--engine grow` makes the viewport taller until neither the document, the
+  pane nor any other page-sized scroller hides anything, then takes one
+  screenshot. Nothing scrolls, so charts
   that replay an entrance animation on scroll are captured drawn. Growth stops
   at `--grow-max` (default 8192 CSS px) with a warning in `warnings` and on
   stderr; the capture is then shorter than the content. Only the height
@@ -160,10 +161,25 @@ to the pane. Two other choices:
   not follow the window. Until 1.7.0 it kept growing to `--grow-max`, which
   gave a tall image that was mostly empty and still cut the pane off.
 
+  Grow picks its pane by hidden height alone, since it only adds height. A
+  table that runs off to the side in a scroller of its own no longer outscores
+  the pane around it (until 1.9.0 grow followed the table, which hides
+  nothing below, so the page was captured one screen tall). The tiled and
+  native engines still weigh both directions.
+
+  Other page-sized scrollers are followed too: any visible element that
+  scrolls vertically, is at least half the window tall and hides at least
+  `growMinHidden` (default 50px), such as a sidebar beside the pane. Grow
+  continues until none of them hides anything, within `--grow-max`. One that
+  does not follow the window is left as it is, with a warning naming it
+  (`engine grow left 1150px hidden in nav#sidebar: it did not follow the
+  window`), and the window is sized for the rest. `scroller` still reports
+  the one chosen pane.
+
 ### Grow options in the API
 
-- `growMinHidden` (whole CSS px, default 50): how much a pane must hide before
-  grow follows it. The default is the minimum every engine uses to choose a
+- `growMinHidden` (whole CSS px, default 50): how much a pane (or another
+  page-sized scroller) must hide before grow follows it. The default is the minimum every engine uses to choose a
   pane, so a pane that hides less (say, 30px) is not grown and its last rows
   are cut off. Set it as low as `1` to grow for any hidden height.
 - `beforeScreenshot(page, info)`: an async function awaited once, after any
