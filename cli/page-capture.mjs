@@ -719,7 +719,8 @@ async function assertResizable(page, viewport, what) {
 }
 
 // Single-shot capture for pages that redraw when scrolled: enlarge the
-// viewport until neither the document nor the chosen pane hides anything.
+// viewport until neither the document, the chosen pane nor any other
+// page-sized scroller (a sidebar, say) hides anything.
 async function growFullPage(page, settings, options, state) {
   const original = page.viewportSize();
   if (!original) {
@@ -730,17 +731,41 @@ async function growFullPage(page, settings, options, state) {
   // Choose the pane without scrolling it: grow exists for pages that redraw on scroll.
   const findPane = () => page.evaluate(() => globalThis.__longshotOverflow?.find({ keepScroll: true }) || null);
   let overflow = options.overflow !== false ? await findPane() : null;
-  // Hidden height of the document and of the chosen pane, whichever is larger.
-  const hiddenNow = () => page.evaluate(() => {
+  // Other page-sized scrollers: a sidebar whose links run past the window hides
+  // its tail just as the pane does. Listed once here and again after the hook.
+  const trackTall = () => page.evaluate(() => globalThis.__longshotOverflow?.trackTall?.() || 0);
+  if (options.overflow !== false) await trackTall();
+  // Raw hidden heights: the document, the chosen pane, and each tracked scroller.
+  const measureHidden = () => page.evaluate(() => {
     const root = document.documentElement;
     const doc = Math.max(root.scrollHeight, document.body?.scrollHeight || 0) - innerHeight;
-    const m = globalThis.__longshotOverflow?.metrics();
+    const o = globalThis.__longshotOverflow;
+    const m = o?.metrics();
     const pane = m ? m.scrollHeight - m.clientHeight : 0;
-    return { hidden: Math.max(0, doc, pane), pane: pane > 0 && pane >= doc };
+    return { doc: Math.max(0, doc), pane: Math.max(0, pane), others: o?.tallHidden?.() || [] };
   });
+  // Scrollers that did not follow the window (a fixed height in px). Grow stops
+  // following them, so they cannot hold back the rest, and warns instead.
+  const dropped = new Map();
+  const summarize = (raw) => {
+    const main = Math.max(raw.doc, raw.pane);
+    const others = raw.others.map((h, i) => (dropped.has(i) ? 0 : h));
+    return { raw, main, others, hidden: Math.max(main, ...others), pane: raw.pane > 0 && raw.pane >= raw.doc };
+  };
+  const hiddenNow = async () => summarize(await measureHidden());
   const frames = () => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  const resize = async (h) => {
+    state.viewport ??= original;
+    await page.setViewportSize({ width: original.width, height: h });
+    await frames();
+  };
   let height = original.height;
-  let { hidden } = await hiddenNow();
+  let last = await hiddenNow();
+  // The window height `last` was measured at.
+  let lastHeight = height;
+  let { hidden } = last;
+  // Window heights tried, with what each left hidden, to step back down to.
+  const tried = [{ height, raw: last.raw }];
   // Set when a step leaves as much hidden as before: the pane (or document) has
   // a height of its own, so a taller window only adds empty space below it.
   let stuck = null;
@@ -748,7 +773,8 @@ async function growFullPage(page, settings, options, state) {
     // How much hidden height one pixel of window removes, from the last step. A
     // pane sized in vh (say 50vh) follows the window at part speed.
     let ratio = 1;
-    let progressed = false;
+    // The document or chosen pane shrank in an earlier step.
+    let mainProgressed = false;
     let retried = false;
     for (let i = 0; i < 8 && hidden > 0; i++) {
       // A part-speed pane's height lands on fractions of a pixel, and rounding can
@@ -757,31 +783,73 @@ async function growFullPage(page, settings, options, state) {
       const step = Math.ceil(hidden / ratio) + (retried ? 8 : 0);
       const next = Math.min(cap, height + step);
       if (next <= height) break;
-      const before = hidden;
-      const from = height;
+      const prev = last;
+      const from = lastHeight;
       height = next;
-      state.viewport ??= original;
-      await page.setViewportSize({ width: original.width, height });
-      await frames();
+      await resize(height);
       const now = await hiddenNow();
+      tried.push({ height, raw: now.raw });
+      last = now;
+      lastHeight = height;
       hidden = now.hidden;
-      if (hidden >= before && progressed && !retried) {
+      // Measured from the last step that counted, so retries add up.
+      const moved = height - from;
+      // Each is judged on its own, so a scroller that follows the window cannot
+      // hide a document or pane that does not, or the other way round.
+      const mainStalled = prev.main > 0 && now.main >= prev.main;
+      const lagging = now.others.flatMap((h, index) => (h > 0 && h >= prev.others[index] ? [index] : []));
+      // A step of 16px or more moves anything that follows the window at 0.1
+      // speed or faster by over a pixel. Another scroller is dropped only after
+      // that much; a smaller step is retried, and a part-speed step sized for
+      // it cannot run on to the cap.
+      if ((mainStalled && mainProgressed && !retried) || (!mainStalled && lagging.length && moved < 16)) {
         retried = true;
+        last = prev;
+        lastHeight = from;
         continue;
       }
-      if (hidden < before) {
-        ratio = Math.min(1, Math.max(0.1, (before - hidden) / (height - from)));
-        progressed = true;
-        retried = false;
+      retried = false;
+      if (mainStalled) {
+        stuck = { pane: now.pane, before: prev.main, after: now.main, height };
+        // Capture as the caller left the page, not a window of mostly empty space.
+        height = original.height;
+        await page.setViewportSize(original);
+        await frames();
+        last = await hiddenNow();
+        ({ hidden } = last);
+        return;
+      }
+      if (now.main < prev.main) mainProgressed = true;
+      if (lagging.length) {
+        // Other scrollers that did not follow the window: stop following them.
+        for (const index of lagging) dropped.set(index, { hidden: now.others[index], height });
+        last = summarize(now.raw);
+        hidden = last.hidden;
+        // The steps may have been sized for the dropped scrollers. Use the
+        // shortest window tried that leaves nothing hidden in what is still
+        // followed. If even a full-speed step from the tallest window that
+        // still hid something would stop short of this one, go back there and
+        // grow on from it instead.
+        const fits = tried.filter((t) => summarize(t.raw).hidden === 0).sort((a, b) => a.height - b.height);
+        const base = tried
+          .filter((t) => t.height < height && summarize(t.raw).hidden > 0)
+          .sort((a, b) => b.height - a.height)[0];
+        let to = fits[0] && fits[0].height < height ? fits[0] : null;
+        if (!to && hidden === 0 && base && base.height + summarize(base.raw).hidden < height) to = base;
+        if (to) {
+          height = to.height;
+          await resize(height);
+          last = await hiddenNow();
+          lastHeight = height;
+          hidden = last.hidden;
+          ratio = 1;
+        }
         continue;
       }
-      stuck = { pane: now.pane, before, after: hidden, height };
-      // Capture as the caller left the page, not a window of mostly empty space.
-      height = original.height;
-      await page.setViewportSize(original);
-      await frames();
-      ({ hidden } = await hiddenNow());
-      return;
+      // Rate from whichever set the step: the largest hidden height before it.
+      const lead = prev.others.reduce((best, h, index) => (h > best.h ? { h, index } : best), { h: prev.main, index: -1 });
+      const after = lead.index < 0 ? now.main : now.others[lead.index];
+      if (lead.h > after) ratio = Math.min(1, Math.max(0.1, (lead.h - after) / moved));
     }
   };
   await grow();
@@ -799,10 +867,25 @@ async function growFullPage(page, settings, options, state) {
     if (options.overflow !== false && !(await page.evaluate(() => !!globalThis.__longshotOverflow?.metrics()))) {
       overflow = await findPane();
     }
-    ({ hidden } = await hiddenNow());
+    if (options.overflow !== false) await trackTall();
+    // The hook may have made a dropped scroller follow the window. Follow them
+    // all again; one that still does not is dropped again.
+    if (!stuck) dropped.clear();
+    last = await hiddenNow();
+    lastHeight = height;
+    ({ hidden } = last);
     if (!stuck && hidden > 0) await grow();
   }
   const warnings = [];
+  for (const [index, drop] of dropped) {
+    // What it hides at the size captured, not when it was dropped.
+    const left = last.raw.others[index] || 0;
+    if (!left) continue;
+    const name = await page.evaluate((i) => globalThis.__longshotOverflow?.tallLabel?.(i), index);
+    const message = `engine grow left ${left}px hidden in ${name || "a scrolling element"}: it did not follow the window (still hidden at ${drop.height}px)`;
+    warnings.push(message);
+    settings.log(`Warning: ${message}`);
+  }
   if (stuck) {
     const what = stuck.pane ? "scrolling pane" : "page";
     const message = `engine grow stopped: the ${what} did not follow the window (${stuck.after}px still hidden at ${stuck.height}px, ${stuck.before}px before); captured at the original ${original.width}x${original.height}`;
@@ -819,9 +902,11 @@ async function growFullPage(page, settings, options, state) {
   const wide = await page.evaluate(() => {
     const root = document.documentElement;
     const doc = Math.max(root.scrollWidth, document.body?.scrollWidth || 0) - root.clientWidth;
-    const m = globalThis.__longshotOverflow?.metrics();
+    const o = globalThis.__longshotOverflow;
+    const m = o?.metrics();
     const pane = m ? m.scrollWidth - m.clientWidth : 0;
-    return Math.max(0, doc, pane);
+    // A wide table in a sideways scroller of its own, inside the pane.
+    return Math.max(0, doc, pane, o?.wideHidden?.() || 0);
   });
   if (wide > 1) {
     const message = `engine grow keeps the viewport width; ${wide}px of content to the side is not captured`;
@@ -1098,10 +1183,12 @@ async function capturePageNow(page, options, settings) {
     state.touched = true;
     await installStyles(page, state, options.hide);
     await page.evaluate(installHideSession, HIDE_POLICY);
-    // growMinHidden lowers (or raises) the hidden height a pane needs before grow
-    // will follow it. Other engines always use the shared policy.
-    const policy = options.fullPage && options.engine === "grow" && options.growMinHidden
-      ? { ...OVERFLOW_POLICY, minExtra: options.growMinHidden }
+    // Grow picks its pane by hidden height alone, since it only adds height: a
+    // wide table inside the pane must not outscore the pane. growMinHidden
+    // lowers (or raises) the hidden height a pane needs before grow will follow
+    // it. Other engines always use the shared policy.
+    const policy = options.fullPage && options.engine === "grow"
+      ? { ...OVERFLOW_POLICY, vertical: true, ...(options.growMinHidden ? { minExtra: options.growMinHidden } : {}) }
       : OVERFLOW_POLICY;
     await page.evaluate(bindOverflowCapture, policy);
 

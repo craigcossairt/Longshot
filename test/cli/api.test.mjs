@@ -914,3 +914,122 @@ describe("engine grow on an app shell at 1440x900", { timeout: 240000 }, () => {
     }
   });
 });
+
+// Grow and the other scrollers on a page, at 1280x800. grow-wide-table.html: a
+// full-height pane hiding 1000px holds a table 4000px wider than the pane, in
+// a sideways scroller of its own. grow-sidebar.html: a content pane hiding
+// 1100px beside a 240px sidebar hiding 1150px, whose last item is #last.
+describe("engine grow with more than one scroller at 1280x800", { timeout: 240000 }, () => {
+  const VIEW = { width: 1280, height: 800 };
+
+  it("follows the pane by its hidden height, not a wider table inside it", async () => {
+    const { context, page } = await openPage(fixture("grow-wide-table.html"), VIEW);
+    try {
+      const result = await captureOnPage(page, { engine: "grow" });
+      assert.deepEqual([result.width, result.height], [1280, 1800], "1000px taller than the window");
+      assert.equal(result.scroller.kind, "pane");
+      assert.equal(result.scroller.element, "main#pane");
+      assert.ok(near(pixel(decodePng(result.buffer), 640, 1785), GREEN_END), "the end of the pane is captured");
+      // The table itself is still cut off at the side, and the result says so.
+      assert.equal(result.warnings.length, 1, JSON.stringify(result.warnings));
+      assert.match(result.warnings[0], /keeps the viewport width; 4000px of content to the side is not captured/);
+      assert.deepEqual(page.viewportSize(), VIEW);
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("keeps scoring sideways overflow for the tiled engine", async () => {
+    const { context, page } = await openPage(fixture("grow-wide-table.html"), VIEW);
+    try {
+      const result = await captureOnPage(page, { engine: "tiled" });
+      assert.equal(result.scroller.element, "div#wide", "the default policy is unchanged");
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("grows until a second page-sized scroller shows its last item too", async () => {
+    const { context, page } = await openPage(fixture("grow-sidebar.html"), VIEW);
+    try {
+      const result = await captureOnPage(page, { engine: "grow" });
+      assert.deepEqual([result.width, result.height], [1280, 1950], "the sidebar hides 1150px, the most");
+      assert.equal(result.scroller.element, "main#pane");
+      const png = decodePng(result.buffer);
+      assert.ok(near(pixel(png, 120, 1930), NAV_FOOT), `the sidebar's last item is captured ${pixel(png, 120, 1930)}`);
+      assert.ok(near(pixel(png, 760, 1885), GREEN_END), "the end of the pane is captured");
+      assert.deepEqual(result.warnings, []);
+      assert.deepEqual(page.viewportSize(), VIEW);
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("stops following a second scroller that does not follow the window, and warns", async () => {
+    const { context, page } = await openPage(fixture("grow-sidebar.html", "?sidebar=fixed"), VIEW);
+    try {
+      const result = await captureOnPage(page, { engine: "grow" });
+      // Sized for the pane, not padded for the sidebar that never showed more.
+      assert.deepEqual([result.width, result.height], [1280, 1900]);
+      assert.ok(near(pixel(decodePng(result.buffer), 760, 1885), GREEN_END), "the end of the pane is captured");
+      assert.equal(result.warnings.length, 1, JSON.stringify(result.warnings));
+      assert.match(result.warnings[0], /left 1150px hidden in nav#sidebar: it did not follow the window/);
+      assert.deepEqual(page.viewportSize(), VIEW);
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("stops at the original size when the pane is fixed, though a sidebar follows the window", async () => {
+    const { context, page } = await openPage(fixture("grow-sidebar.html", "?pane=fixed"), VIEW);
+    try {
+      // The sidebar (1150px) sets the first step and then hides nothing; the
+      // pane (1100px) gained nothing, so grow stops as for a fixed pane alone.
+      const result = await captureOnPage(page, { engine: "grow" });
+      assert.deepEqual([result.width, result.height], [1280, 800]);
+      assert.equal(result.warnings.length, 1, JSON.stringify(result.warnings));
+      assert.match(result.warnings[0], /scrolling pane did not follow the window \(1100px still hidden at 1950px, 1100px before\)/);
+      assert.deepEqual(page.viewportSize(), VIEW);
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("follows a dropped scroller again when the hook makes it follow the window", async () => {
+    const { context, page } = await openPage(fixture("grow-sidebar.html", "?sidebar=fixed"), VIEW);
+    try {
+      const result = await captureOnPage(page, {
+        engine: "grow",
+        beforeScreenshot: async (p) => {
+          await p.evaluate(() => {
+            const sidebar = document.getElementById("sidebar");
+            sidebar.style.height = "";
+            sidebar.classList.remove("fixed");
+            document.getElementById("links").style.height = "3000px";
+          });
+        },
+      });
+      assert.deepEqual([result.width, result.height], [1280, 3000]);
+      assert.ok(near(pixel(decodePng(result.buffer), 120, 2980), NAV_FOOT), "the sidebar's last item is captured");
+      assert.deepEqual(result.warnings, []);
+      assert.deepEqual(page.viewportSize(), VIEW);
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("drops a fixed second scroller hiding less than the pane before the step runs on to the cap", async () => {
+    const { context, page } = await openPage(fixture("grow-sidebar.html", "?sidebar=fixed&side=1000"), VIEW);
+    try {
+      // The first step to 1900 shows the whole pane while the sidebar gains
+      // nothing; the next step is sized at part speed and would reach the cap.
+      const result = await captureOnPage(page, { engine: "grow" });
+      assert.deepEqual([result.width, result.height], [1280, 1900]);
+      assert.equal(result.warnings.length, 1, JSON.stringify(result.warnings));
+      assert.match(result.warnings[0], /left 1000px hidden in nav#sidebar/);
+      assert.deepEqual(page.viewportSize(), VIEW);
+    } finally {
+      await context.close();
+    }
+  });
+});

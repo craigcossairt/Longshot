@@ -1,27 +1,31 @@
+// vertical: score hidden height only, so content that runs off to the side
+// (a wide table in its own scroller) cannot outscore the pane that holds it.
+// Engine grow sets it, since it only ever adds height. Off by default.
 export const OVERFLOW_POLICY = {
   minExtra: 50,
   minViewportAreaRatio: 0.25,
+  vertical: false,
 };
 
 export function overflowScore(candidate, viewport, policy = OVERFLOW_POLICY) {
   const vis = candidate.clientWidth * candidate.clientHeight;
   if (vis < viewport.width * viewport.height * policy.minViewportAreaRatio) return 0;
   const extraH = Math.max(0, candidate.scrollHeight - candidate.clientHeight);
-  const extraW = Math.max(0, candidate.scrollWidth - candidate.clientWidth);
+  const extraW = policy.vertical ? 0 : Math.max(0, candidate.scrollWidth - candidate.clientWidth);
   if (extraH < policy.minExtra && extraW < policy.minExtra) return 0;
   return extraH * candidate.clientWidth + extraW * candidate.clientHeight;
 }
 
-export function pageScrollScore(page, viewport) {
+export function pageScrollScore(page, viewport, policy = OVERFLOW_POLICY) {
   return (
     Math.max(0, page.scrollHeight - viewport.height) * viewport.width +
-    Math.max(0, page.scrollWidth - viewport.width) * viewport.height
+    (policy.vertical ? 0 : Math.max(0, page.scrollWidth - viewport.width) * viewport.height)
   );
 }
 
 export function pickOverflowScroller({ page, candidates, viewport }, policy = OVERFLOW_POLICY) {
   let best = null;
-  let bestScore = pageScrollScore(page, viewport);
+  let bestScore = pageScrollScore(page, viewport, policy);
   for (const candidate of candidates) {
     const score = overflowScore(candidate, viewport, policy);
     if (score > bestScore) {
@@ -62,7 +66,7 @@ export function bindOverflowCapture(policy) {
     const vis = c.clientWidth * c.clientHeight;
     if (vis < vw * vh * p.minViewportAreaRatio) return 0;
     const extraH = Math.max(0, c.scrollHeight - c.clientHeight);
-    const extraW = Math.max(0, c.scrollWidth - c.clientWidth);
+    const extraW = p.vertical ? 0 : Math.max(0, c.scrollWidth - c.clientWidth);
     if (extraH < p.minExtra && extraW < p.minExtra) return 0;
     return extraH * c.clientWidth + extraW * c.clientHeight;
   }
@@ -138,7 +142,7 @@ export function bindOverflowCapture(policy) {
       if (!/(auto|scroll|overlay)/.test(oy) && !/(auto|scroll|overlay)/.test(ox)) continue;
       if (node.clientWidth < 8 || node.clientHeight < 8 || !visible(node)) continue;
       const extraH = Math.max(0, node.scrollHeight - node.clientHeight);
-      const extraW = Math.max(0, node.scrollWidth - node.clientWidth);
+      const extraW = p.vertical ? 0 : Math.max(0, node.scrollWidth - node.clientWidth);
       if (extraH < minExtra && extraW < minExtra) continue;
       const score = extraH * node.clientWidth + extraW * node.clientHeight;
       if (score > bestScore) {
@@ -187,7 +191,7 @@ export function bindOverflowCapture(policy) {
     }
     const pageScore =
       Math.max(0, Math.max(html.scrollHeight, body?.scrollHeight || 0) - vh) * vw +
-      Math.max(0, Math.max(html.scrollWidth, body?.scrollWidth || 0) - vw) * vh;
+      (p.vertical ? 0 : Math.max(0, Math.max(html.scrollWidth, body?.scrollWidth || 0) - vw) * vh);
     let best = null;
     let bestScore = pageScore;
     let nodes;
@@ -331,5 +335,74 @@ export function bindOverflowCapture(policy) {
     };
   }
 
-  globalThis.__longshotOverflow = { find, scroll, reset, active, describe, metrics };
+  // Page-sized scrollers besides the chosen one: visible, scrolling vertically,
+  // at least half the window tall and hiding p.minExtra or more. Engine grow
+  // grows until none of them hides anything. trackTall() adds any not yet
+  // listed and keeps earlier ones, so each keeps its index.
+  const tall = [];
+  function trackTall() {
+    const doc = globalThis.document;
+    const vh = globalThis.innerHeight;
+    let nodes;
+    try {
+      nodes = doc.querySelectorAll("*");
+    } catch {
+      return tall.length;
+    }
+    nodes.forEach((node) => {
+      if (node === doc.documentElement || node === doc.body || node.id === "longshot-capture-style" || tall.includes(node)) return;
+      let style;
+      try {
+        style = globalThis.getComputedStyle(node);
+      } catch {
+        return;
+      }
+      if (!/(auto|scroll|overlay)/.test(style.overflowY)) return;
+      if (node.clientWidth < 8 || node.clientHeight < vh * 0.5 || !visible(node)) return;
+      if (node.scrollHeight - node.clientHeight < p.minExtra) return;
+      tall.push(node);
+    });
+    return tall.length;
+  }
+
+  // Hidden height of each tracked scroller, by index: 0 for the chosen pane
+  // (measured on its own) and for one no longer in the page.
+  function tallHidden() {
+    return tall.map((node) => (node === el || !node.isConnected ? 0 : Math.max(0, node.scrollHeight - node.clientHeight)));
+  }
+
+  // Widest content cut off at the side by a visible sideways scroller at least
+  // half the window wide (a wide table in a pane). Grow keeps the width, so it
+  // warns about these as it does about the document and the pane.
+  function wideHidden() {
+    const doc = globalThis.document;
+    const vw = globalThis.innerWidth;
+    let most = 0;
+    let nodes;
+    try {
+      nodes = doc.querySelectorAll("*");
+    } catch {
+      return 0;
+    }
+    nodes.forEach((node) => {
+      if (node === doc.documentElement || node === doc.body || node.id === "longshot-capture-style") return;
+      const extra = node.scrollWidth - node.clientWidth;
+      if (extra < p.minExtra || extra <= most || node.clientWidth < vw * 0.5) return;
+      let style;
+      try {
+        style = globalThis.getComputedStyle(node);
+      } catch {
+        return;
+      }
+      if (!/(auto|scroll|overlay)/.test(style.overflowX) || !visible(node)) return;
+      most = extra;
+    });
+    return most;
+  }
+
+  function tallLabel(index) {
+    return tall[index] ? label(tall[index]) : null;
+  }
+
+  globalThis.__longshotOverflow = { find, scroll, reset, active, describe, metrics, trackTall, tallHidden, tallLabel, wideHidden };
 }

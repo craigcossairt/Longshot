@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Grow wide table fixture</title>
+    <!--
+      For engine grow: the document never scrolls; one full-height pane does.
+      The pane's content is 1000px taller than the pane at load (fixed in px, so
+      a window 1000px taller shows all of it) and ends in a 30px green band.
+      Near the top, a table sits in its own sideways scroller and is 4000px
+      wider than the pane. Scored on both axes, that scroller outscores the
+      pane; grow only adds height, so it must follow the pane.
+    -->
+    <style>
+      html, body { margin: 0; height: 100%; overflow: hidden; font: 14px/1.4 sans-serif; }
+      #pane { height: 100vh; overflow: auto; background: rgb(244, 241, 234); }
+      #content { position: relative; background: rgb(52, 86, 171); }
+      #wide { overflow-x: auto; height: 500px; background: rgb(250, 220, 120); }
+      #wide table { border-collapse: collapse; height: 460px; }
+      #wide td { border: 1px solid rgb(40, 44, 52); }
+      #end { position: absolute; left: 0; right: 0; bottom: 0; height: 30px; background: rgb(47, 111, 79); }
+    </style>
+  </head>
+  <body>
+    <main id="pane">
+      <div id="content">
+        <div id="wide"><table><tr><td>A</td><td>B</td><td>C</td></tr></table></div>
+        <div id="end"></div>
+      </div>
+    </main>
+    <script>
+      const pane = document.getElementById("pane");
+      document.querySelector("#wide table").style.width = pane.clientWidth + 4000 + "px";
+      document.getElementById("content").style.height = pane.clientHeight + 1000 + "px";
+    </script>
+  </body>
+</html>
