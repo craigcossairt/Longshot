@@ -42,13 +42,15 @@ function visibleItems() {
 // Notes by capture id, kept apart from the rows so a re-render (search, Select
 // all, refresh) never loses what is typed or being saved:
 //   draft:  the text in the box, until it is saved (null when nothing is unsaved)
-//   queued: the last value sent to storage, so a save is skipped only when that
-//           exact value is already on its way
+//   queued: the last value sent to storage while a write is still running, so a
+//           save is skipped only when that exact value is on its way; once the
+//           queue is empty, edits compare with the stored note (which another
+//           tab may have changed since)
 //   error:  the last save's failure, cleared by the next successful save
 const notes = new Map();
 
 function noteState(id) {
-  if (!notes.has(id)) notes.set(id, { draft: null, queued: null, pending: Promise.resolve(), error: null });
+  if (!notes.has(id)) notes.set(id, { draft: null, queued: null, writes: 0, pending: Promise.resolve(), error: null });
   return notes.get(id);
 }
 
@@ -68,6 +70,7 @@ function saveNote(id) {
   const value = state.draft.trim();
   if (!state.error && value === (state.queued ?? storedNote(id))) return state.pending;
   state.queued = value;
+  state.writes += 1;
   state.pending = state.pending.then(async () => {
     try {
       const text = await longshotHistorySetNote(id, value);
@@ -84,6 +87,7 @@ function saveNote(id) {
       state.queued = null;
       count.textContent = `Could not save note: ${error?.message || error}`;
     }
+    if (--state.writes === 0) state.queued = null;
     showNoteState(id);
   });
   return state.pending;

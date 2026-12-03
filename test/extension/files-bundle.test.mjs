@@ -298,6 +298,14 @@ it("Files keeps notes through re-renders, slow saves and failed saves", { timeou
     await page.evaluate(() => window.releaseDb());
     await stored(alpha, "first", "the last value typed to be stored");
 
+    // Another tab changes the note; typing the earlier value back must save it.
+    await page.evaluate(async (id) => (await import("./history.js")).longshotHistorySetNote(id, "other tab"), alpha);
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await until(page, (id) => document.querySelector(`tr[data-id="${id}"] .note`).value === "other tab", alpha, "the refresh");
+    await note(alpha).fill("first");
+    await note(alpha).press("Enter");
+    await stored(alpha, "first", "the earlier value to be saved again");
+
     // A note that fails to save stops the bundle, and the next try saves it.
     await interceptDownloads(page);
     await page.evaluate(() => { window.failPut = true; });
@@ -324,6 +332,35 @@ it("Files keeps notes through re-renders, slow saves and failed saves", { timeou
       return [(await exportBundle([record], now)).folder, (await exportBundle([record], now)).folder];
     }, alpha);
     assert.deepEqual(folders, ["Longshot/longshot-bundle-2026-01-02-030405", "Longshot/longshot-bundle-2026-01-02-030405-2"]);
+
+    // Across tabs, the name is picked under a lock: while another Files tab
+    // holds it, an export waits, then still gets a folder of its own.
+    const other = await ext.context.newPage();
+    await other.goto(ext.extUrl("files.html"));
+    await other.waitForSelector(`tr[data-id="${alpha}"]`);
+    await interceptDownloads(other);
+    await page.evaluate(() => {
+      window.lockHeld = new Promise((held) => navigator.locks.request("longshot-bundle-name",
+        () => new Promise((release) => { window.releaseLock = release; held(); })));
+      return window.lockHeld;
+    });
+    await other.evaluate((id) => {
+      window.result = null;
+      void (async () => {
+        const { exportBundle } = await import("./bundle.js");
+        const record = await (await import("./history.js")).longshotHistoryGet(id);
+        window.result = await exportBundle([record], new Date(2026, 0, 2, 3, 4, 5));
+      })();
+    }, alpha);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    assert.equal(await other.evaluate(() => window.result), null, "the export waits for the lock");
+    await page.evaluate(() => window.releaseLock());
+    await other.waitForFunction(() => window.result);
+    const third = await other.evaluate(() => window.result.folder);
+    assert.ok(!folders.includes(third), `a folder of its own, not ${third}`);
+    const otherFiles = await other.evaluate(() => window.exported.map((f) => f.filename));
+    assert.ok(otherFiles.every((f) => f.startsWith(`${third}/`)), JSON.stringify(otherFiles));
+    await other.close();
 
     // "---" or "===" under a note line would make that line a heading.
     const guarded = await page.evaluate(async () => (await import("./bundle.js")).bundleIndex(
