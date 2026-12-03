@@ -27,9 +27,15 @@ There is no website to run.
 - Full page, visible viewport, or drag to select an area
 - Sticky headers hidden after the first tile so they are not repeated
 - Overflow panes (Gmail-style inner scrollers) captured when the page itself does not scroll
-- Editor: crop, pen, shapes, text, stamps, undo/redo, and zoom (fit to width, 15–200%)
+- Editor: crop, pen, shapes, text, stamps, redact, undo/redo, and zoom (fit to width, 15–200%)
+- Redact draws an opaque box. Exports, copies and bundles contain only the box, never what it covers.
+  The editable original stays in this browser's Files, so you can undo or move the box later.
+  There is no blur or pixelate, because both can leave covered text readable.
 - Export PNG, JPEG, WebP, or PDF (AVIF only where the browser can encode it; current Chrome cannot)
-- Files page for recent captures
+- Files page for recent captures: a note on each capture, and search by title, page address or note
+- Export bundle: select captures in Files to save them as one folder of numbered images plus an
+  `index.md` that lists each file with its page and note. Point a coding agent at the folder to work
+  through all of them in one go. The bundle goes to your chosen folder or a Downloads subfolder.
 - Optional one-click toolbar capture
 - Optional skip-the-editor path that copies to the clipboard (or downloads)
 - Keyboard shortcut: Alt+Shift+L captures the full page

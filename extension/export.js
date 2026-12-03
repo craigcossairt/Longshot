@@ -29,7 +29,7 @@ function revokeWhenDone(downloadId, url) {
   chrome.downloads.onChanged.addListener(onChanged);
 }
 
-async function download(blob, path, saveAs) {
+export async function downloadFile(blob, path, saveAs) {
   // Service workers have no URL.createObjectURL; pages use a blob: URL so large
   // captures are not copied into a data: string.
   const objectUrl = typeof URL.createObjectURL === "function" ? URL.createObjectURL(blob) : null;
@@ -57,7 +57,7 @@ export async function saveExport(blob, path, settings) {
       /* permission expired — fall back to Downloads */
     }
   }
-  await download(blob, path, settings.saveAsDialog);
+  await downloadFile(blob, path, settings.saveAsDialog);
 }
 
 export async function exportCapture(blob, record, kind = "image") {

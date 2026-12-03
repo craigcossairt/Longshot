@@ -131,6 +131,12 @@ async function writeRecord(record, updateOnly) {
         if (previous && record.revision !== previous.revision) {
           return fail(new Error("This capture changed in another tab. Reopen it before editing."));
         }
+        // Notes change only through longshotHistorySetNote, so an open editor
+        // saving its (older) record never undoes a note typed in Files.
+        if (previous) {
+          if (previous.note) item.note = previous.note;
+          else delete item.note;
+        }
         item.revision = (previous?.revision || 0) + 1;
         item.updatedAt = Date.now();
         captures.put(item);
@@ -152,6 +158,25 @@ async function writeRecord(record, updateOnly) {
 
 export function longshotPushHistory(record) { return writeRecord(record, false); }
 export function longshotHistoryUpdate(record) { return writeRecord(record, true); }
+
+export const LONGSHOT_NOTE_MAX = 2000;
+
+// Updates only the note. Revision and order are unchanged, so an editor open
+// on the same capture keeps saving.
+export async function longshotHistorySetNote(id, note) {
+  const text = String(note ?? "").trim().slice(0, LONGSHOT_NOTE_MAX);
+  return transaction("readwrite", (captures, _deleted, done, fail) => {
+    captures.get(id).onsuccess = (event) => {
+      const previous = event.target.result;
+      if (!previous) return fail(new Error("This capture is no longer in Files."));
+      const next = { ...previous };
+      if (text) next.note = text;
+      else delete next.note;
+      captures.put(next);
+      done(text);
+    };
+  });
+}
 
 export async function longshotHistoryDelete(ids) {
   await transaction("readwrite", (captures, deleted) => {
