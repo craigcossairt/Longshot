@@ -117,6 +117,13 @@ Also new in 1.6.0: `finalUrl` and `scroller` in every result and verdict,
 `--whole-shell` for app shells with a fixed sidebar, and `--engine grow` for
 pages that redraw on scroll.
 
+New in 1.7.0, for `engine: "grow"` in the API: `growMinHidden` grows panes
+that hide less than 50px, and `beforeScreenshot(page, info)` runs at the
+final window size just before the shot (to wait for charts, or to refuse the
+capture). A pane with a fixed height that does not follow the window is now
+captured at the original size with a warning, instead of growing to the cap.
+Details in [cli/README.md](cli/README.md#grow-options-in-the-api).
+
 ## Privacy
 
 See [PRIVACY.md](PRIVACY.md). Screenshots are not uploaded. Feedback you send
