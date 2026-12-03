@@ -65,7 +65,7 @@ function dispatch(msg, sendResponse) {
     bindOverflowCapture(OVERFLOW_POLICY);
     const dim = measure();
     if (msg.findOverflow && globalThis.__longshotOverflow) {
-      const overflow = globalThis.__longshotOverflow.find();
+      const overflow = globalThis.__longshotOverflow.find({ anyWidth: Boolean(msg.paneInPlace) });
       if (overflow) dim.overflow = overflow;
     }
     sendResponse(dim);

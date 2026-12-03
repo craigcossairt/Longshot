@@ -1,7 +1,7 @@
 export { positions } from "./measure.js";
 export { HIDE_POLICY, shouldHide, installHideSession } from "./suppress.js";
 export { stitch } from "./stitch.js";
-export { compositeModal } from "./modal.js";
+export { compositeModal, compositeShell } from "./modal.js";
 export { cropVisible } from "./crop.js";
 export { CANVAS_MAX_AREA, CANVAS_MAX_SIDE, fitFileSize, fitLimits, limitScale } from "./fit.js";
 export { slugify, filename, downloadFolder, uniquePath } from "./filename.js";

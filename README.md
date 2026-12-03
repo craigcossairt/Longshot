@@ -57,7 +57,11 @@ Right-click the toolbar icon → **Options** for format, folder, one-click
 capture, skip-the-editor, inner frames, and overflow panes. If one-click is
 on, the icon starts a capture instead of opening the menu. **Scroll overflow
 panes** is on by default: when the page itself does not scroll, Longshot
-captures the main `overflow: auto` feed instead.
+captures the main `overflow: auto` feed instead, if it is at least half the
+page wide. A narrower scrolling box (one column of a dashboard) is part of
+the page, so the page is captured as shown. Turn on **Lengthen panes in
+place** to keep the whole page and stretch the pane or box to its full
+length where it sits, for any width.
 
 ## CLI (optional)
 
@@ -132,6 +136,11 @@ how much it hides below, so a wide table inside it no longer takes its place
 and leaves the capture one screen tall. Grow also keeps going until every
 page-sized scroller (a sidebar whose links run past the window, say) shows
 its end, within `--grow-max`. Other engines choose panes as before.
+
+New in 1.10.0: tiled and native captures follow an inner pane only when it
+is at least half the window wide. A narrower scrolling box is part of the
+page, which is captured as shown. `--whole-shell` (and grow) still follow a
+box of any width and lengthen it in place.
 
 ## Privacy
 

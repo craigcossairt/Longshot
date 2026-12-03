@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { bindOverflowCapture, OVERFLOW_POLICY } from "../../extension/core/overflow.js";
 import { installHideSession, HIDE_POLICY } from "../../extension/core/suppress.js";
-import { currentCapture, launchExtension, openPopup, requestCapture, samplePixels, serveFixtures } from "./harness.mjs";
+import { currentCapture, launchExtension, openPopup, requestCapture, samplePixels, serveFixtures, setSettings } from "./harness.mjs";
 
 let server;
 before(async () => { server = await serveFixtures(); });
@@ -118,6 +118,50 @@ describe("capture boundary and modal classification", { timeout: 180000 }, () =>
       assert.deepEqual(await page.evaluate(() => globalThis.__longshotOverflow.find()), { kind: "modal", fits: true });
       await page.evaluate(() => { const d = document.querySelector("#native"); d.close(); d.show(); d.setAttribute("aria-modal", "true"); });
       assert.deepEqual(await page.evaluate(() => globalThis.__longshotOverflow.find()), { kind: "modal", fits: true });
+    });
+  });
+});
+
+// columns.html at 800x600: a 48px top bar over three columns (240 / 320 / 240).
+// Only the middle box scrolls; it hides 1000px and ends in a green band. The
+// left column ends in a light green footer block; the right column is blue.
+describe("a scrolling box that is one column of the page", { timeout: 180000 }, () => {
+  const TOP = [40, 44, 52, 255];
+  const LEFT = [210, 75, 64, 255];
+  const FOOT = [120, 200, 140, 255];
+  const ROWS = [250, 220, 120, 255];
+  const END = [47, 111, 79, 255];
+  const RIGHT = [52, 86, 171, 255];
+  const at = (page, dataUrl, points) => page.evaluate(async ({ dataUrl, points }) => {
+    const bmp = await createImageBitmap(await (await fetch(dataUrl)).blob());
+    const ctx = new OffscreenCanvas(bmp.width, bmp.height).getContext("2d");
+    ctx.drawImage(bmp, 0, 0);
+    return points.map(([x, y]) => [...ctx.getImageData(x, y, 1, 1).data]);
+  }, { dataUrl, points });
+
+  it("captures the page as shown, not the box alone", async () => {
+    await withPage("columns.html", async (ext, page) => {
+      const popup = await openPopup(ext);
+      assert.deepEqual(await requestCapture(popup), { ok: true });
+      const record = await currentCapture(ext.worker);
+      assert.deepEqual([record.width, record.height], [800, 600]);
+      assert.deepEqual(await at(page, record.dataUrl, [[400, 20], [120, 300], [120, 590], [380, 300], [700, 300]]),
+        [TOP, LEFT, FOOT, ROWS, RIGHT]);
+    });
+  });
+
+  it("lengthens the box in place with Lengthen panes in place", async () => {
+    await withPage("columns.html", async (ext, page) => {
+      await setSettings(ext.worker, { paneInPlace: true });
+      const popup = await openPopup(ext);
+      assert.deepEqual(await requestCapture(popup), { ok: true });
+      const record = await currentCapture(ext.worker);
+      assert.deepEqual([record.width, record.height], [800, 1600]);
+      // The columns beside the box are lengthened with it; the left footer
+      // stays at the bottom, and the box shows its last rows where it sits.
+      assert.deepEqual(await at(page, record.dataUrl, [[400, 20], [120, 300], [120, 1200], [120, 1590], [380, 300], [380, 1585], [700, 1000], [700, 1590]]),
+        [TOP, LEFT, LEFT, FOOT, ROWS, END, RIGHT, RIGHT]);
+      assert.equal(await page.locator("#box").evaluate((el) => el.scrollTop), 0, "the box is put back");
     });
   });
 });

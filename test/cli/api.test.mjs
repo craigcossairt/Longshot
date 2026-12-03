@@ -915,6 +915,43 @@ describe("engine grow on an app shell at 1440x900", { timeout: 240000 }, () => {
   });
 });
 
+// columns.html at 800x600: a top bar over three columns, of which only the
+// middle box (320px of 800) scrolls, hiding 1000px. It is part of the page, not
+// its main content.
+describe("a scrolling box that is one column of the page", { timeout: 240000 }, () => {
+  const LEFT = [210, 75, 64];
+  const ROWS = [250, 220, 120];
+  const BLUE_RIGHT = [52, 86, 171];
+
+  it("captures the page as shown with the tiled engine", async () => {
+    const { context, page } = await openPage(fixture("columns.html"));
+    try {
+      const result = await captureOnPage(page);
+      assert.deepEqual([result.width, result.height], [800, 600]);
+      assert.equal(result.scroller.kind, "document");
+      const png = decodePng(result.buffer);
+      assert.ok(near(pixel(png, 120, 300), LEFT) && near(pixel(png, 380, 300), ROWS) && near(pixel(png, 700, 300), BLUE_RIGHT));
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("lengthens the box in place with wholeShell", async () => {
+    const { context, page } = await openPage(fixture("columns.html"));
+    try {
+      const result = await captureOnPage(page, { wholeShell: true });
+      assert.deepEqual([result.width, result.height], [800, 1600]);
+      assert.equal(result.scroller.kind, "pane");
+      const png = decodePng(result.buffer);
+      assert.ok(near(pixel(png, 380, 1585), GREEN_END), "the box's last rows");
+      assert.ok(near(pixel(png, 120, 1590), NAV_FOOT), "the left footer stays at the bottom");
+      assert.ok(near(pixel(png, 700, 1000), BLUE_RIGHT), "the right column is lengthened");
+    } finally {
+      await context.close();
+    }
+  });
+});
+
 // Grow and the other scrollers on a page, at 1280x800. grow-wide-table.html: a
 // full-height pane hiding 1000px holds a table 4000px wider than the pane, in
 // a sideways scroller of its own. grow-sidebar.html: a content pane hiding

@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Columns fixture</title>
+    <!--
+      A dashboard whose document never scrolls: a 48px top bar over three
+      columns (30% / 40% / 30%). Only the middle column's box scrolls, and it
+      is less than half the window wide, so it is one part of the page rather
+      than the page's main content.
+      The box's content is 1000px taller than the box at load (fixed in px) and
+      ends in a 30px green band. The left column ends in a 40px light green
+      footer block; the right column is plain blue.
+    -->
+    <style>
+      html, body { margin: 0; height: 100%; overflow: hidden; font: 14px/1.4 sans-serif; }
+      body { display: grid; grid-template-rows: 48px 1fr; grid-template-columns: 30% 40% 30%; height: 100vh; }
+      #top { grid-column: 1 / 4; background: rgb(40, 44, 52); }
+      #left { position: relative; background: rgb(210, 75, 64); }
+      #foot { position: absolute; left: 0; right: 0; bottom: 0; height: 40px; background: rgb(120, 200, 140); }
+      #box { overflow: auto; min-height: 0; background: rgb(244, 241, 234); }
+      #rows { position: relative; background: rgb(250, 220, 120); }
+      #end { position: absolute; left: 0; right: 0; bottom: 0; height: 30px; background: rgb(47, 111, 79); }
+      #right { background: rgb(52, 86, 171); }
+    </style>
+  </head>
+  <body>
+    <header id="top"></header>
+    <aside id="left"><div id="foot"></div></aside>
+    <section id="box"><div id="rows"><div id="end"></div></div></section>
+    <aside id="right"></aside>
+    <script>
+      const box = document.getElementById("box");
+      document.getElementById("rows").style.height = box.clientHeight + 1000 + "px";
+    </script>
+  </body>
+</html>

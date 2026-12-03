@@ -4,6 +4,7 @@ import {
   bindOverflowCapture,
   cropVisible,
   compositeModal,
+  compositeShell,
   filename,
   fitFileSize,
   fitLimits,
@@ -411,6 +412,10 @@ async function captureTab(mode, tab, popup, guard) {
   let shellCanvas = null;
   let baseCanvas = null;
   let modal = null;
+  // A pane lengthened in place, and whichever of it or a modal is placed back
+  // into the viewport shot.
+  let inPlace = false;
+  let placed = null;
   let dpr = 1;
   try {
     dim = await guard.wait(sendToTab(
@@ -419,12 +424,16 @@ async function captureTab(mode, tab, popup, guard) {
         type: "LONGSHOT_MEASURE",
         expandFrames: Boolean(!ownPage && settings.captureIframes),
         findOverflow: Boolean(settings.captureOverflow && mode === "full"),
+        paneInPlace: Boolean(settings.paneInPlace),
       },
       ownPage,
     ));
     const overflow = mode === "full" && dim?.overflow;
     modal = overflow?.kind === "modal" ? overflow : null;
     if (modal?.fits) return await captureVisibleOnly(tab, settings, popup, guard);
+    // Lengthen a pane in place: keep the whole page around it, as for a modal.
+    inPlace = Boolean(settings.paneInPlace && overflow && !modal);
+    placed = modal || (inPlace ? overflow : null);
     const captureDim = overflow
       ? {
           ...dim,
@@ -438,8 +447,8 @@ async function captureTab(mode, tab, popup, guard) {
       : dim;
     let lastCrop = overflow?.crop || null;
     dpr = dim.devicePixelRatio || 1;
-    const shellH = modal ? 0 : overflow?.crop?.y || 0;
-    if (modal) {
+    const shellH = placed ? 0 : overflow?.crop?.y || 0;
+    if (placed) {
       const bmp = await decode(await captureVisibleTabPaced(tab, guard));
       baseCanvas = createCanvas(bmp.width, bmp.height);
       baseCanvas.getContext("2d").drawImage(bmp, 0, 0);
@@ -492,10 +501,10 @@ async function captureTab(mode, tab, popup, guard) {
   // Apply percentage scaling once, including shells/modal backdrops in the size budget.
   const shellPx = shellCanvas ? shellCanvas.height : 0;
   const width = baseCanvas
-    ? baseCanvas.width + Math.max(0, result.fullW * dpr - Math.round(modal.crop.w * dpr))
+    ? baseCanvas.width + Math.max(0, result.fullW * dpr - Math.round(placed.crop.w * dpr))
     : Math.max(result.fullW * dpr, shellCanvas?.width || 0);
   const height = baseCanvas
-    ? baseCanvas.height + Math.max(0, result.fullH * dpr - Math.round(modal.crop.h * dpr))
+    ? baseCanvas.height + Math.max(0, result.fullH * dpr - Math.round(placed.crop.h * dpr))
     : result.fullH * dpr + shellPx;
   const scale = limitScale(width, height + chromeHeight(settings), settings, (s) => {
     const k = dpr * s;
@@ -506,14 +515,17 @@ async function captureTab(mode, tab, popup, guard) {
       h += Math.max(1, Math.round(shellCanvas.height * s));
     }
     if (baseCanvas) {
-      w = Math.max(1, Math.round(baseCanvas.width * s)) + Math.max(0, w - Math.round(modal.crop.w * k));
-      h = Math.max(1, Math.round(baseCanvas.height * s)) + Math.max(0, h - Math.round(modal.crop.h * k));
+      w = Math.max(1, Math.round(baseCanvas.width * s)) + Math.max(0, w - Math.round(placed.crop.w * k));
+      h = Math.max(1, Math.round(baseCanvas.height * s)) + Math.max(0, h - Math.round(placed.crop.h * k));
     }
     return { width: w, height: h + Math.round(chromeHeight(settings) * s) };
   });
   let canvas = await stitch(result.shots, { fullW: result.fullW, fullH: result.fullH, dpr, scale }, { decode, createCanvas });
   if (shellCanvas) canvas = stackVertical(shellCanvas, canvas, scale);
-  if (baseCanvas) canvas = compositeModal(baseCanvas, canvas, modal.crop, dpr, createCanvas, scale);
+  if (baseCanvas) {
+    const place = inPlace ? compositeShell : compositeModal;
+    canvas = place(baseCanvas, canvas, placed.crop, dpr, createCanvas, scale);
+  }
   canvas = compositeChrome(canvas, dim, settings, scale);
   return finishCapture(canvas, dim, settings, { tab, popup, guard, alreadyScaled: true });
 }

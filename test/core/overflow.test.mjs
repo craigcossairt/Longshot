@@ -59,6 +59,22 @@ describe("pickOverflowScroller", () => {
   });
 });
 
+describe("minimum pane width", () => {
+  const page = { scrollWidth: 1280, scrollHeight: 800 };
+  // One column of three: tall enough to count, but not the page's main content.
+  const column = { scrollWidth: 470, scrollHeight: 3000, clientWidth: 470, clientHeight: 730 };
+
+  it("takes a pane only when it is at least half the window wide", () => {
+    assert.equal(OVERFLOW_POLICY.minWidthRatio, 0.5);
+    assert.equal(overflowScore(column, viewport), 0);
+    assert.equal(pickOverflowScroller({ page, candidates: [column], viewport }), null);
+  });
+
+  it("takes a pane of any width when the policy allows it", () => {
+    assert.equal(pickOverflowScroller({ page, candidates: [column], viewport }, { ...OVERFLOW_POLICY, minWidthRatio: 0 }), column);
+  });
+});
+
 describe("vertical overflow policy (engine grow)", () => {
   const page = { scrollWidth: 1280, scrollHeight: 800 };
   // A full-height pane hiding 1000px, and a wide table's scroller inside it.

@@ -3,6 +3,7 @@ export const DEFAULTS = {
   quality: 0.92,
   captureIframes: true,
   captureOverflow: true,
+  paneInPlace: false,
   includeBrowserBar: false,
   includeUrlBar: false,
   autoDownload: false,
