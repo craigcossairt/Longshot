@@ -1,10 +1,30 @@
 # Longshot 1.7.0
 
-Two options for `engine: "grow"` in the API, and a fix for panes that do not
-follow the window. Captures still stay on your device; there is no telemetry
-and nothing is uploaded.
+A redact tool, notes, search and bundle export in the extension; two options
+for `engine: "grow"` in the API, and a fix for panes that do not follow the
+window. Captures still stay on your device; there is no telemetry and nothing
+is uploaded.
 
-## Added
+## Added in the extension
+
+- **Redact** in the editor, between Arrow and Text. It draws an opaque box;
+  downloads, copies, PDFs and bundles contain only the box, never what it
+  covers. The editable original stays in this browser's Files, so the box can
+  be moved or undone later. There is no blur or pixelate, because both can
+  leave covered text readable.
+- **Notes in Files**: one line per capture, saved on Enter or when you click
+  away. An editor open on the same capture never overwrites a note typed in
+  Files, and a note that fails to save is marked and retried.
+- **Search in Files** by title, page address or note. Select all takes only
+  the rows shown, and the count says when selected rows are hidden by the
+  search.
+- **Export bundle**: the selected captures as one folder of numbered images
+  (annotations and redactions included) plus an `index.md` listing each file
+  with its page, size, date and note. Point a coding agent at the folder to
+  work through all of them. It goes to your chosen folder, or to a Downloads
+  subfolder without a dialog per file. Export stops if a note has not saved.
+
+## Added in the API
 
 - **`growMinHidden`** (whole CSS px, default 50). A pane must hide at least
   this much before grow follows it. Until now the 50px minimum every engine
@@ -53,10 +73,17 @@ Tiled, native and whole-shell output, and grow output on pages that already
 captured fully, are byte-identical to 1.6.0 on the sticky, overflow, tall,
 app-shell, sidebar, modal and late-chart fixtures at 800x600 and 1440x900.
 The one exception is grow on the 40,000px tall fixture, which produces more
-than one hash from run to run on 1.6.0 too. `extension/core` is unchanged; the
+than one hash from run to run on 1.6.0 too. In `extension/core`, the
+Downloads folder rule moved into an exported `downloadFolder(settings)` so
+bundles share it; `filename()` returns the same names as before. The
 extension manifest moves to 1.7.0 to match the package.
 
 ## Install
 
 **CLI and API:** `npm install @craigcossairt/longshot@1.7.0`
 (`-g` for the command only).
+
+**Extension:** pull the repo and reload the unpacked `extension/` folder at
+`chrome://extensions`.
+
+The GitHub release also includes the npm tarball and SHA-256 checksums.
