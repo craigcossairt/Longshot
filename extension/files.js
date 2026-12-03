@@ -9,6 +9,7 @@ import {
 } from "./history.js";
 import { exportCapture } from "./export.js";
 import { exportBundle } from "./bundle.js";
+import { sheetBlob } from "./sheet.js";
 
 const rows = document.getElementById("rows");
 const empty = document.getElementById("empty");
@@ -17,6 +18,7 @@ const count = document.getElementById("count");
 const search = document.getElementById("search");
 const selectAll = document.getElementById("selectAll");
 const bundleBtn = document.getElementById("bundleBtn");
+const copyBtn = document.getElementById("copyBtn");
 const downloadBtn = document.getElementById("downloadBtn");
 const deleteBtn = document.getElementById("deleteBtn");
 
@@ -219,6 +221,7 @@ function syncActions() {
   else if (visible.length !== items.length) count.textContent = `${visible.length} of ${items.length} shown`;
   else count.textContent = `${items.length} saved`;
   bundleBtn.disabled = n === 0;
+  copyBtn.disabled = n === 0;
   downloadBtn.disabled = n === 0;
   deleteBtn.disabled = n === 0;
   selectAll.checked = visible.length > 0 && visible.every((item) => selected.has(item.id));
@@ -278,16 +281,41 @@ downloadBtn.addEventListener("click", async () => {
   if (failed.length) alert(`Could not download:\n${failed.join("\n")}`);
 });
 
+// Records for the selected captures, in list order, with notes saved first.
+async function chosenRecords() {
+  await flushNotes(chosenInOrder().map((item) => item.id));
+  const records = [];
+  for (const chosenItem of chosenInOrder()) {
+    const item = await longshotHistoryGet(chosenItem.id);
+    if (!item) throw new Error(`${chosenItem.title || "A capture"} was deleted in another tab.`);
+    records.push(item);
+  }
+  return records;
+}
+
+copyBtn.addEventListener("click", async () => {
+  copyBtn.disabled = true;
+  let copied = 0;
+  try {
+    // Start the clipboard write while the click still counts as the user
+    // asking; the image follows when it is ready.
+    const blob = chosenRecords().then((records) => {
+      copied = records.length;
+      return sheetBlob(records);
+    });
+    await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+    setNotice(copied === 1 ? "Copied 1 capture" : `Copied ${copied} captures as one image`);
+  } catch (error) {
+    setNotice(`Could not copy: ${error?.message || error}`);
+  } finally {
+    copyBtn.disabled = selected.size === 0;
+  }
+});
+
 bundleBtn.addEventListener("click", async () => {
   bundleBtn.disabled = true;
   try {
-    await flushNotes(chosenInOrder().map((item) => item.id));
-    const records = [];
-    for (const chosenItem of chosenInOrder()) {
-      const item = await longshotHistoryGet(chosenItem.id);
-      if (!item) throw new Error(`${chosenItem.title || "A capture"} was deleted in another tab.`);
-      records.push(item);
-    }
+    const records = await chosenRecords();
     const result = await exportBundle(records);
     setNotice(`Exported ${records.length} to ${result.folder}`);
   } catch (error) {
