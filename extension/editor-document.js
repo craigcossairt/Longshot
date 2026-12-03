@@ -36,6 +36,13 @@ function arrowPts(x1, y1, x2, y2, width) {
 // offered: both can leak text that is reconstructed from the remaining pixels.
 export const REDACT_FILL = "#111111";
 
+// Highlighter strokes are see-through. The width scales with the image, so a
+// stroke covers about one line of text at any device pixel ratio.
+export const HIGHLIGHT_ALPHA = 0.45;
+export function highlightWidth(imageWidth) {
+  return Math.round(Math.max(16, imageWidth / 60));
+}
+
 export function drawAnnotation(ctx, a, { image = null, editingTextId = null } = {}) {
   ctx.save();
   if (a.type === "redact") {
@@ -49,7 +56,17 @@ export function drawAnnotation(ctx, a, { image = null, editingTextId = null } = 
   ctx.fillStyle = a.color;
   ctx.lineWidth = a.w || 3;
   ctx.lineCap = "round";
-  if (a.type === "pen") {
+  if (a.type === "highlight") {
+    // Multiply tints the paper and leaves dark text dark, like a marker. One
+    // path, so overlapping parts of a stroke do not get darker.
+    ctx.globalCompositeOperation = "multiply";
+    ctx.globalAlpha = HIGHLIGHT_ALPHA;
+    ctx.lineJoin = "round";
+    ctx.beginPath();
+    a.pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+    if (a.pts.length === 1) ctx.lineTo(a.pts[0].x, a.pts[0].y);
+    ctx.stroke();
+  } else if (a.type === "pen") {
     ctx.beginPath();
     a.pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
     ctx.stroke();

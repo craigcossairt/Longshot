@@ -9,6 +9,7 @@ import {
 } from "./history.js";
 import { exportCapture } from "./export.js";
 import { exportBundle } from "./bundle.js";
+import { sheetBlob } from "./sheet.js";
 
 const rows = document.getElementById("rows");
 const empty = document.getElementById("empty");
@@ -17,12 +18,14 @@ const count = document.getElementById("count");
 const search = document.getElementById("search");
 const selectAll = document.getElementById("selectAll");
 const bundleBtn = document.getElementById("bundleBtn");
+const copyBtn = document.getElementById("copyBtn");
 const downloadBtn = document.getElementById("downloadBtn");
 const deleteBtn = document.getElementById("deleteBtn");
 
 let items = [];
 let notice = "";
 const selected = new Set();
+const busy = new Set();
 count.setAttribute("role", "status");
 
 function isHttp(url) {
@@ -218,7 +221,9 @@ function syncActions() {
   }
   else if (visible.length !== items.length) count.textContent = `${visible.length} of ${items.length} shown`;
   else count.textContent = `${items.length} saved`;
-  bundleBtn.disabled = n === 0;
+  // A copy or bundle still running keeps its button off, whatever is selected.
+  bundleBtn.disabled = n === 0 || busy.has(bundleBtn);
+  copyBtn.disabled = n === 0 || busy.has(copyBtn);
   downloadBtn.disabled = n === 0;
   deleteBtn.disabled = n === 0;
   selectAll.checked = visible.length > 0 && visible.every((item) => selected.has(item.id));
@@ -278,22 +283,54 @@ downloadBtn.addEventListener("click", async () => {
   if (failed.length) alert(`Could not download:\n${failed.join("\n")}`);
 });
 
-bundleBtn.addEventListener("click", async () => {
-  bundleBtn.disabled = true;
+// Records for the selected captures, in list order, with notes saved first.
+// The selection is read once: changing it while notes save does not change
+// what is copied or exported.
+async function chosenRecords() {
+  const chosen = chosenInOrder();
+  await flushNotes(chosen.map((item) => item.id));
+  const records = [];
+  for (const chosenItem of chosen) {
+    const item = await longshotHistoryGet(chosenItem.id);
+    if (!item) throw new Error(`${chosenItem.title || "A capture"} was deleted in another tab.`);
+    records.push(item);
+  }
+  return records;
+}
+
+copyBtn.addEventListener("click", async () => {
+  busy.add(copyBtn);
+  syncActions();
+  let copied = 0;
   try {
-    await flushNotes(chosenInOrder().map((item) => item.id));
-    const records = [];
-    for (const chosenItem of chosenInOrder()) {
-      const item = await longshotHistoryGet(chosenItem.id);
-      if (!item) throw new Error(`${chosenItem.title || "A capture"} was deleted in another tab.`);
-      records.push(item);
-    }
+    // Start the clipboard write while the click still counts as the user
+    // asking; the image follows when it is ready.
+    const blob = chosenRecords().then((records) => {
+      copied = records.length;
+      return sheetBlob(records);
+    });
+    await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+    setNotice(copied === 1 ? "Copied 1 capture" : `Copied ${copied} captures as one image`);
+  } catch (error) {
+    setNotice(`Could not copy: ${error?.message || error}`);
+  } finally {
+    busy.delete(copyBtn);
+    syncActions();
+  }
+});
+
+bundleBtn.addEventListener("click", async () => {
+  busy.add(bundleBtn);
+  syncActions();
+  try {
+    const records = await chosenRecords();
     const result = await exportBundle(records);
     setNotice(`Exported ${records.length} to ${result.folder}`);
   } catch (error) {
     setNotice(`Could not export bundle: ${error?.message || error}`);
   } finally {
-    bundleBtn.disabled = selected.size === 0;
+    busy.delete(bundleBtn);
+    syncActions();
   }
 });
 

@@ -3,7 +3,7 @@ import { exportCapture } from "./export.js";
 import { sendLongshotFeedback } from "./feedback.js";
 import { installHostCapture } from "./host-capture.js";
 import { longshotHistoryGet, longshotHistoryUpdate } from "./history.js";
-import { drawAnnotation, documentBlob, blobDataUrl } from "./editor-document.js";
+import { drawAnnotation, documentBlob, blobDataUrl, highlightWidth } from "./editor-document.js";
 import {
   ZOOM_MAX,
   ZOOM_MIN,
@@ -49,6 +49,8 @@ let image = new Image();
 let record = null;
 let tool = "select";
 let color = COLORS[0];
+const HIGHLIGHT_DEFAULT = COLORS[2];
+const HIGHLIGHT_OFF = [COLORS[5], COLORS[6]];
 let stamp = EMOJI[0];
 let anns = [];
 let crop = null;
@@ -239,8 +241,13 @@ function syncEditButtons() {
   deleteBtn.hidden = !selectedId;
 }
 
+// Pen and highlighter strokes are point lists: moved whole, never resized.
+function isStroke(a) {
+  return a.type === "pen" || a.type === "highlight";
+}
+
 function bounds(a) {
-  if (a.type === "pen") {
+  if (isStroke(a)) {
     const xs = a.pts.map((p) => p.x);
     const ys = a.pts.map((p) => p.y);
     const pad = Math.max(8, a.w || 3);
@@ -270,8 +277,10 @@ function bounds(a) {
 function hitAnn(a, p) {
   const b = bounds(a);
   const pad = 8 / zoom;
-  if (a.type === "pen") {
+  if (isStroke(a)) {
     const tol = Math.max(10 / zoom, a.w || 3);
+    // A click without a drag leaves a one-point stroke (a highlighter dot).
+    if (a.pts.length === 1) return Math.hypot(p.x - a.pts[0].x, p.y - a.pts[0].y) < tol;
     return a.pts.some((pt, i) => {
       if (i === 0) return false;
       const q = a.pts[i - 1];
@@ -444,7 +453,7 @@ function zoomToActual() {
 }
 
 function handlesFor(a) {
-  if (a.type === "pen") return {};
+  if (isStroke(a)) return {};
   const b = bounds(a);
   return {
     nw: { x: b.x, y: b.y },
@@ -465,12 +474,12 @@ function hitHandle(a, p) {
 }
 
 function moveAnn(a, dx, dy) {
-  if (a.type === "pen") return { ...a, pts: a.pts.map((pt) => ({ x: pt.x + dx, y: pt.y + dy })) };
+  if (isStroke(a)) return { ...a, pts: a.pts.map((pt) => ({ x: pt.x + dx, y: pt.y + dy })) };
   return { ...a, x: a.x + dx, y: a.y + dy };
 }
 
 function resizeAnn(a, handle, dx, dy) {
-  if (a.type === "pen") return moveAnn(a, dx, dy);
+  if (isStroke(a)) return moveAnn(a, dx, dy);
   if (a.type === "emoji") {
     const delta = handle.includes("e") || handle.includes("s") ? dx + dy : -(dx + dy);
     const size = Math.max(16, (a.size || 48) + delta);
@@ -647,6 +656,7 @@ canvas.addEventListener("pointerdown", (e) => {
     return;
   }
   if (tool === "pen") drawing = { id: uid(), type: "pen", pts: [p], color, w: 3 };
+  else if (tool === "highlight") drawing = { id: uid(), type: "highlight", pts: [p], color, w: highlightWidth(canvas.width) };
   else drawing = { id: uid(), type: tool, x: p.x, y: p.y, bw: 0, bh: 0, color, w: 3 };
 });
 
@@ -690,7 +700,9 @@ canvas.addEventListener("pointermove", (e) => {
     return;
   }
   if (!drawing || e.buttons !== 1) return;
-  if (drawing.type === "pen") drawing.pts.push(p);
+  // Shift keeps a highlighter stroke straight, for running along a line of text.
+  if (drawing.type === "highlight" && e.shiftKey) drawing.pts = [drawing.pts[0], p];
+  else if (isStroke(drawing)) drawing.pts.push(p);
   else {
     drawing.bw = p.x - drawing.x;
     drawing.bh = p.y - drawing.y;
@@ -724,6 +736,11 @@ document.querySelectorAll("[data-tool]").forEach((btn) => {
   btn.addEventListener("click", (e) => {
     e.stopPropagation();
     tool = btn.dataset.tool;
+    // White or black would not show as a highlight; start the highlighter yellow.
+    if (tool === "highlight" && (color === HIGHLIGHT_OFF[0] || color === HIGHLIGHT_OFF[1])) {
+      color = HIGHLIGHT_DEFAULT;
+      document.querySelectorAll(".swatches i").forEach((el) => el.classList.toggle("on", el.dataset.color === color));
+    }
     document.querySelectorAll("[data-tool]").forEach((b) => b.classList.toggle("on", b === btn));
     emojiPicker.hidden = tool !== "emoji";
     if (tool !== "crop" && crop) {
@@ -744,6 +761,7 @@ document.querySelectorAll("[data-tool]").forEach((btn) => {
 COLORS.forEach((c) => {
   const i = document.createElement("i");
   i.style.background = c;
+  i.dataset.color = c;
   if (c === color) i.classList.add("on");
   i.addEventListener("click", () => {
     color = c;
