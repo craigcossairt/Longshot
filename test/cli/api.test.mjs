@@ -930,7 +930,9 @@ describe("engine grow with more than one scroller at 1280x800", { timeout: 24000
       assert.equal(result.scroller.kind, "pane");
       assert.equal(result.scroller.element, "main#pane");
       assert.ok(near(pixel(decodePng(result.buffer), 640, 1785), GREEN_END), "the end of the pane is captured");
-      assert.ok(!result.warnings.some((w) => /did not follow|still hidden/.test(w)), JSON.stringify(result.warnings));
+      // The table itself is still cut off at the side, and the result says so.
+      assert.equal(result.warnings.length, 1, JSON.stringify(result.warnings));
+      assert.match(result.warnings[0], /keeps the viewport width; 4000px of content to the side is not captured/);
       assert.deepEqual(page.viewportSize(), VIEW);
     } finally {
       await context.close();
@@ -972,6 +974,21 @@ describe("engine grow with more than one scroller at 1280x800", { timeout: 24000
       assert.ok(near(pixel(decodePng(result.buffer), 760, 1885), GREEN_END), "the end of the pane is captured");
       assert.equal(result.warnings.length, 1, JSON.stringify(result.warnings));
       assert.match(result.warnings[0], /left 1150px hidden in nav#sidebar: it did not follow the window/);
+      assert.deepEqual(page.viewportSize(), VIEW);
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("drops a fixed second scroller hiding less than the pane before the step runs on to the cap", async () => {
+    const { context, page } = await openPage(fixture("grow-sidebar.html", "?sidebar=fixed&side=1000"), VIEW);
+    try {
+      // The first step to 1900 shows the whole pane while the sidebar gains
+      // nothing; the next step is sized at part speed and would reach the cap.
+      const result = await captureOnPage(page, { engine: "grow" });
+      assert.deepEqual([result.width, result.height], [1280, 1900]);
+      assert.equal(result.warnings.length, 1, JSON.stringify(result.warnings));
+      assert.match(result.warnings[0], /left 1000px hidden in nav#sidebar/);
       assert.deepEqual(page.viewportSize(), VIEW);
     } finally {
       await context.close();

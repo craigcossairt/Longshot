@@ -165,7 +165,9 @@ to the pane. Two other choices:
   table that runs off to the side in a scroller of its own no longer outscores
   the pane around it (until 1.9.0 grow followed the table, which hides
   nothing below, so the page was captured one screen tall). The tiled and
-  native engines still weigh both directions.
+  native engines still weigh both directions. The table is still cut off at
+  the side, and the width warning counts it: any visible sideways scroller
+  at least half the window wide that hides 50px or more.
 
   Other page-sized scrollers are followed too: any visible element that
   scrolls vertically, is at least half the window tall and hides at least

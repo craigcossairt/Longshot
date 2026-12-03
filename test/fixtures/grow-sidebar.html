@@ -11,6 +11,7 @@
       hides 1150px; its last item is a 40px light green block (#last).
       ?sidebar=fixed  the sidebar keeps its load-time height in px, so growing
                       the window never shows more of it.
+      ?side=<px>      how much the sidebar hides (default 1150).
     -->
     <style>
       html, body { margin: 0; height: 100%; overflow: hidden; font: 14px/1.4 sans-serif; }
@@ -37,7 +38,7 @@
       }
       document.getElementById("content").style.height = pane.clientHeight + 1100 + "px";
       const links = document.getElementById("links");
-      links.style.height = sidebar.clientHeight + 1150 + "px";
+      links.style.height = sidebar.clientHeight + Number(new URLSearchParams(location.search).get("side") ?? 1150) + "px";
       for (let i = 0; i < 40; i++) {
         const a = document.createElement("a");
         a.href = "#" + i;

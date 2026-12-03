@@ -25,6 +25,8 @@ and nothing is uploaded.
   left as it is, and grow sizes the window for the rest. The result's
   `warnings` (and stderr) name it:
   `engine grow left 1150px hidden in nav#sidebar: it did not follow the window`.
+  A step of 16px or more that shows nothing more of such a scroller drops it
+  at once, so a part-speed step sized for it cannot run on to `--grow-max`.
   The document or chosen pane not following the window still stops grow and
   captures at the original size, as in 1.7.0.
 
@@ -34,7 +36,10 @@ and nothing is uploaded.
   hidden width still counts. `OVERFLOW_POLICY` in `extension/core` gains a
   `vertical` flag, off by default; grow turns it on.
 - `scroller` in results and verdicts still reports the one chosen pane.
-- Grow still keeps the viewport width; content to the side is cut off.
+- Grow still keeps the viewport width; content to the side is cut off. The
+  width warning now also counts a wide table in a sideways scroller of its
+  own (at least half the window wide, hiding 50px or more), so the example
+  above warns that 4000px to the side is not captured.
 
 ## Install
 

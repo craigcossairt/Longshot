@@ -371,9 +371,38 @@ export function bindOverflowCapture(policy) {
     return tall.map((node) => (node === el || !node.isConnected ? 0 : Math.max(0, node.scrollHeight - node.clientHeight)));
   }
 
+  // Widest content cut off at the side by a visible sideways scroller at least
+  // half the window wide (a wide table in a pane). Grow keeps the width, so it
+  // warns about these as it does about the document and the pane.
+  function wideHidden() {
+    const doc = globalThis.document;
+    const vw = globalThis.innerWidth;
+    let most = 0;
+    let nodes;
+    try {
+      nodes = doc.querySelectorAll("*");
+    } catch {
+      return 0;
+    }
+    nodes.forEach((node) => {
+      if (node === doc.documentElement || node === doc.body || node.id === "longshot-capture-style") return;
+      const extra = node.scrollWidth - node.clientWidth;
+      if (extra < p.minExtra || extra <= most || node.clientWidth < vw * 0.5) return;
+      let style;
+      try {
+        style = globalThis.getComputedStyle(node);
+      } catch {
+        return;
+      }
+      if (!/(auto|scroll|overlay)/.test(style.overflowX) || !visible(node)) return;
+      most = extra;
+    });
+    return most;
+  }
+
   function tallLabel(index) {
     return tall[index] ? label(tall[index]) : null;
   }
 
-  globalThis.__longshotOverflow = { find, scroll, reset, active, describe, metrics, trackTall, tallHidden, tallLabel };
+  globalThis.__longshotOverflow = { find, scroll, reset, active, describe, metrics, trackTall, tallHidden, tallLabel, wideHidden };
 }

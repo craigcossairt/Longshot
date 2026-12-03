@@ -789,7 +789,14 @@ async function growFullPage(page, settings, options, state) {
       tried.push({ height, raw: now.raw });
       last = now;
       hidden = now.hidden;
-      if (hidden >= before && progressed && !retried) {
+      // Other scrollers that gained nothing from this step. A step of 16px or
+      // more moves anything that follows the window at 0.1 speed or faster by
+      // over a pixel, so these do not follow it: drop them now rather than
+      // retry, or a part-speed step sized for them can run on to the cap.
+      const lagging = now.others.flatMap((h, index) => (h > 0 && h >= prev.others[index] ? [index] : []));
+      const mainStuck = now.main > 0 && now.main >= prev.main;
+      const dropNow = hidden >= before && lagging.length && !mainStuck && (!progressed || retried || height - from >= 16);
+      if (hidden >= before && progressed && !retried && !dropNow) {
         retried = true;
         last = prev;
         continue;
@@ -802,8 +809,7 @@ async function growFullPage(page, settings, options, state) {
       }
       // Nothing gained. Other scrollers that gained nothing are dropped, unless
       // the document or chosen pane is stuck too: that keeps the old behaviour.
-      const lagging = now.others.flatMap((h, index) => (h > 0 && h >= prev.others[index] ? [index] : []));
-      if (lagging.length && !(now.main > 0 && now.main >= prev.main)) {
+      if (dropNow) {
         for (const index of lagging) dropped.set(index, { hidden: now.others[index], height });
         last = summarize(now.raw);
         hidden = last.hidden;
@@ -879,9 +885,11 @@ async function growFullPage(page, settings, options, state) {
   const wide = await page.evaluate(() => {
     const root = document.documentElement;
     const doc = Math.max(root.scrollWidth, document.body?.scrollWidth || 0) - root.clientWidth;
-    const m = globalThis.__longshotOverflow?.metrics();
+    const o = globalThis.__longshotOverflow;
+    const m = o?.metrics();
     const pane = m ? m.scrollWidth - m.clientWidth : 0;
-    return Math.max(0, doc, pane);
+    // A wide table in a sideways scroller of its own, inside the pane.
+    return Math.max(0, doc, pane, o?.wideHidden?.() || 0);
   });
   if (wide > 1) {
     const message = `engine grow keeps the viewport width; ${wide}px of content to the side is not captured`;
