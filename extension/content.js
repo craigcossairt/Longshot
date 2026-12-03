@@ -351,7 +351,7 @@
       if (msg.expandFrames) expandFrames();
       const dim = measure();
       if (msg.findOverflow && globalThis.__longshotOverflow) {
-        const overflow = globalThis.__longshotOverflow.find();
+        const overflow = globalThis.__longshotOverflow.find({ anyWidth: Boolean(msg.paneInPlace) });
         if (overflow) dim.overflow = overflow;
       }
       sendResponse(dim);

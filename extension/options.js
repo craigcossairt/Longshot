@@ -6,6 +6,7 @@ const keys = [
   "quality",
   "captureIframes",
   "captureOverflow",
+  "paneInPlace",
   "includeBrowserBar",
   "includeUrlBar",
   "autoDownload",

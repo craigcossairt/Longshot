@@ -93,11 +93,27 @@
                 <strong>Scroll overflow panes</strong>
                 <p class="hint">
                   If the page itself does not scroll, capture the main overflow: auto feed
-                  (Gmail, Notion, dashboards). Off = always scroll the page.
+                  (Gmail, Notion, dashboards) when it is at least half the window wide. A
+                  narrower scrolling box is captured as shown. Off = always scroll the page.
                 </p>
               </div>
               <label class="switch">
                 <input id="captureOverflow" type="checkbox" />
+                <span></span>
+              </label>
+            </div>
+            <div class="toggle">
+              <div>
+                <strong id="paneInPlaceLabel">Lengthen panes in place</strong>
+                <p class="hint">
+                  Keep the whole page and stretch the scrolling pane or box to its full
+                  length where it sits, for any width (it must cover a quarter of the
+                  window). The page beside it is lengthened at an even band. Needs Scroll
+                  overflow panes.
+                </p>
+              </div>
+              <label class="switch">
+                <input id="paneInPlace" type="checkbox" aria-labelledby="paneInPlaceLabel" />
                 <span></span>
               </label>
             </div>

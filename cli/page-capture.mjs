@@ -1187,9 +1187,14 @@ async function capturePageNow(page, options, settings) {
     // wide table inside the pane must not outscore the pane. growMinHidden
     // lowers (or raises) the hidden height a pane needs before grow will follow
     // it. Other engines always use the shared policy.
+    // Grow and wholeShell lengthen the pane in place and keep the page around
+    // it, so a pane of any width will do; tiled and native take a pane only
+    // when it is the page's main content (OVERFLOW_POLICY.minWidthRatio).
     const policy = options.fullPage && options.engine === "grow"
-      ? { ...OVERFLOW_POLICY, vertical: true, ...(options.growMinHidden ? { minExtra: options.growMinHidden } : {}) }
-      : OVERFLOW_POLICY;
+      ? { ...OVERFLOW_POLICY, minWidthRatio: 0, vertical: true, ...(options.growMinHidden ? { minExtra: options.growMinHidden } : {}) }
+      : options.wholeShell
+        ? { ...OVERFLOW_POLICY, minWidthRatio: 0 }
+        : OVERFLOW_POLICY;
     await page.evaluate(bindOverflowCapture, policy);
 
     if (settings.outputIsPdf) settings = { ...settings, pdfTitle: await page.title() || "Page" };

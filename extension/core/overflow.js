@@ -1,15 +1,21 @@
 // vertical: score hidden height only, so content that runs off to the side
 // (a wide table in its own scroller) cannot outscore the pane that holds it.
 // Engine grow sets it, since it only ever adds height. Off by default.
+// minWidthRatio: a pane narrower than this share of the window (one column of
+// three, say) is part of the page, not the page's main content, so a full-page
+// capture shows the page as it is instead of that pane alone. Modes that
+// lengthen a pane in place (whole shell, grow) accept any width.
 export const OVERFLOW_POLICY = {
   minExtra: 50,
   minViewportAreaRatio: 0.25,
+  minWidthRatio: 0.5,
   vertical: false,
 };
 
 export function overflowScore(candidate, viewport, policy = OVERFLOW_POLICY) {
   const vis = candidate.clientWidth * candidate.clientHeight;
   if (vis < viewport.width * viewport.height * policy.minViewportAreaRatio) return 0;
+  if (candidate.clientWidth < viewport.width * (policy.minWidthRatio || 0)) return 0;
   const extraH = Math.max(0, candidate.scrollHeight - candidate.clientHeight);
   const extraW = policy.vertical ? 0 : Math.max(0, candidate.scrollWidth - candidate.clientWidth);
   if (extraH < policy.minExtra && extraW < policy.minExtra) return 0;
@@ -41,7 +47,7 @@ export function pickOverflowScroller({ page, candidates, viewport }, policy = OV
  * Finds the largest overflow pane that out-scrolls the document.
  */
 export function bindOverflowCapture(policy) {
-  const p = policy || { minExtra: 50, minViewportAreaRatio: 0.25 };
+  const p = policy || { minExtra: 50, minViewportAreaRatio: 0.25, minWidthRatio: 0.5 };
   let el = null;
   let orig = null;
   let windowOrig = null;
@@ -62,9 +68,10 @@ export function bindOverflowCapture(policy) {
     };
   }
 
-  function scoreOf(c, vw, vh) {
+  function scoreOf(c, vw, vh, minWidthRatio) {
     const vis = c.clientWidth * c.clientHeight;
     if (vis < vw * vh * p.minViewportAreaRatio) return 0;
+    if (c.clientWidth < vw * minWidthRatio) return 0;
     const extraH = Math.max(0, c.scrollHeight - c.clientHeight);
     const extraW = p.vertical ? 0 : Math.max(0, c.scrollWidth - c.clientWidth);
     if (extraH < p.minExtra && extraW < p.minExtra) return 0;
@@ -154,7 +161,10 @@ export function bindOverflowCapture(policy) {
   }
 
   // keepScroll picks the scroller without moving it (used by the CLI's grow engine).
-  function find({ keepScroll = false } = {}) {
+  // anyWidth drops the policy's minWidthRatio, for a capture that lengthens
+  // the pane in place and keeps the page around it.
+  function find({ keepScroll = false, anyWidth = false } = {}) {
+    const minWidthRatio = anyWidth ? 0 : p.minWidthRatio || 0;
     scrollGeneration += 1;
     el = null;
     orig = null;
@@ -222,6 +232,7 @@ export function bindOverflowCapture(policy) {
         },
         vw,
         vh,
+        minWidthRatio,
       );
       if (score > bestScore) {
         best = node;
