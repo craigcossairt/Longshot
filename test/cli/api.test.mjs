@@ -980,6 +980,21 @@ describe("engine grow with more than one scroller at 1280x800", { timeout: 24000
     }
   });
 
+  it("stops at the original size when the pane is fixed, though a sidebar follows the window", async () => {
+    const { context, page } = await openPage(fixture("grow-sidebar.html", "?pane=fixed"), VIEW);
+    try {
+      // The sidebar (1150px) sets the first step and then hides nothing; the
+      // pane (1100px) gained nothing, so grow stops as for a fixed pane alone.
+      const result = await captureOnPage(page, { engine: "grow" });
+      assert.deepEqual([result.width, result.height], [1280, 800]);
+      assert.equal(result.warnings.length, 1, JSON.stringify(result.warnings));
+      assert.match(result.warnings[0], /scrolling pane did not follow the window \(1100px still hidden at 1950px, 1100px before\)/);
+      assert.deepEqual(page.viewportSize(), VIEW);
+    } finally {
+      await context.close();
+    }
+  });
+
   it("drops a fixed second scroller hiding less than the pane before the step runs on to the cap", async () => {
     const { context, page } = await openPage(fixture("grow-sidebar.html", "?sidebar=fixed&side=1000"), VIEW);
     try {

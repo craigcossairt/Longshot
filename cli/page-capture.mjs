@@ -771,7 +771,8 @@ async function growFullPage(page, settings, options, state) {
     // How much hidden height one pixel of window removes, from the last step. A
     // pane sized in vh (say 50vh) follows the window at part speed.
     let ratio = 1;
-    let progressed = false;
+    // The document or chosen pane shrank in an earlier step.
+    let mainProgressed = false;
     let retried = false;
     for (let i = 0; i < 8 && hidden > 0; i++) {
       // A part-speed pane's height lands on fractions of a pixel, and rounding can
@@ -781,7 +782,6 @@ async function growFullPage(page, settings, options, state) {
       const next = Math.min(cap, height + step);
       if (next <= height) break;
       const prev = last;
-      const before = hidden;
       const from = height;
       height = next;
       await resize(height);
@@ -789,57 +789,60 @@ async function growFullPage(page, settings, options, state) {
       tried.push({ height, raw: now.raw });
       last = now;
       hidden = now.hidden;
-      // Other scrollers that gained nothing from this step. A step of 16px or
-      // more moves anything that follows the window at 0.1 speed or faster by
-      // over a pixel, so these do not follow it: drop them now rather than
-      // retry, or a part-speed step sized for them can run on to the cap.
+      const moved = height - from;
+      // Each is judged on its own, so a scroller that follows the window cannot
+      // hide a document or pane that does not, or the other way round.
+      const mainStalled = prev.main > 0 && now.main >= prev.main;
       const lagging = now.others.flatMap((h, index) => (h > 0 && h >= prev.others[index] ? [index] : []));
-      const mainStuck = now.main > 0 && now.main >= prev.main;
-      const dropNow = hidden >= before && lagging.length && !mainStuck && (!progressed || retried || height - from >= 16);
-      if (hidden >= before && progressed && !retried && !dropNow) {
+      // A step of 16px or more moves anything that follows the window at 0.1
+      // speed or faster by over a pixel, so only a smaller one is retried for
+      // another scroller: a part-speed step sized for it could run on to the cap.
+      if (!retried && ((mainStalled && mainProgressed) || (lagging.length && moved < 16))) {
         retried = true;
         last = prev;
         continue;
       }
-      if (hidden < before) {
-        ratio = Math.min(1, Math.max(0.1, (before - hidden) / (height - from)));
-        progressed = true;
-        retried = false;
-        continue;
+      retried = false;
+      if (mainStalled) {
+        stuck = { pane: now.pane, before: prev.main, after: now.main, height };
+        // Capture as the caller left the page, not a window of mostly empty space.
+        height = original.height;
+        await page.setViewportSize(original);
+        await frames();
+        last = await hiddenNow();
+        ({ hidden } = last);
+        return;
       }
-      // Nothing gained. Other scrollers that gained nothing are dropped, unless
-      // the document or chosen pane is stuck too: that keeps the old behaviour.
-      if (dropNow) {
+      if (now.main < prev.main) mainProgressed = true;
+      if (lagging.length) {
+        // Other scrollers that did not follow the window: stop following them.
         for (const index of lagging) dropped.set(index, { hidden: now.others[index], height });
         last = summarize(now.raw);
         hidden = last.hidden;
-        if (hidden === 0) {
-          // The steps were sized for the dropped scrollers. Use the shortest
-          // window tried that left nothing hidden in what is still followed, or
-          // else go back to the tallest one that did and grow on from there.
-          const fit = tried.filter((t) => t.height < height && summarize(t.raw).hidden === 0).sort((a, b) => a.height - b.height)[0];
-          const base = tried.filter((t) => t.height < height && summarize(t.raw).hidden > 0).sort((a, b) => b.height - a.height)[0];
-          const to = fit || base;
-          if (to) {
-            height = to.height;
-            await resize(height);
-            last = await hiddenNow();
-            hidden = last.hidden;
-            ratio = 1;
-            progressed = false;
-          }
+        // The steps may have been sized for the dropped scrollers. Use the
+        // shortest window tried that leaves nothing hidden in what is still
+        // followed. If even a full-speed step from the tallest window that
+        // still hid something would stop short of this one, go back there and
+        // grow on from it instead.
+        const fits = tried.filter((t) => summarize(t.raw).hidden === 0).sort((a, b) => a.height - b.height);
+        const base = tried
+          .filter((t) => t.height < height && summarize(t.raw).hidden > 0)
+          .sort((a, b) => b.height - a.height)[0];
+        let to = fits[0] && fits[0].height < height ? fits[0] : null;
+        if (!to && hidden === 0 && base && base.height + summarize(base.raw).hidden < height) to = base;
+        if (to) {
+          height = to.height;
+          await resize(height);
+          last = await hiddenNow();
+          hidden = last.hidden;
+          ratio = 1;
         }
-        retried = false;
         continue;
       }
-      stuck = { pane: now.pane, before, after: hidden, height };
-      // Capture as the caller left the page, not a window of mostly empty space.
-      height = original.height;
-      await page.setViewportSize(original);
-      await frames();
-      last = await hiddenNow();
-      ({ hidden } = last);
-      return;
+      // Rate from whichever set the step: the largest hidden height before it.
+      const lead = prev.others.reduce((best, h, index) => (h > best.h ? { h, index } : best), { h: prev.main, index: -1 });
+      const after = lead.index < 0 ? now.main : now.others[lead.index];
+      if (lead.h > after) ratio = Math.min(1, Math.max(0.1, (lead.h - after) / moved));
     }
   };
   await grow();
