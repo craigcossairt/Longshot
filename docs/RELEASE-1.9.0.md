@@ -25,7 +25,8 @@ uploaded.
 
 - **Lengthen panes in place** (Options, below Scroll overflow panes; off by
   default). Keeps the whole page and stretches the scrolling pane or box to
-  its full length where it sits, for a pane of any width. The rest of the page
+  its full length where it sits, for a pane of any width that covers at least
+  a quarter of the window. The rest of the page
   is lengthened with it at its most even band of rows beside the pane (between
   nav items, say), so content pinned to the top and bottom of a side column
   stays at the top and bottom. This is what `--whole-shell` does in the CLI.

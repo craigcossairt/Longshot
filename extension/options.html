@@ -104,15 +104,16 @@
             </div>
             <div class="toggle">
               <div>
-                <strong>Lengthen panes in place</strong>
+                <strong id="paneInPlaceLabel">Lengthen panes in place</strong>
                 <p class="hint">
                   Keep the whole page and stretch the scrolling pane or box to its full
-                  length where it sits, for any width. The page beside it is lengthened
-                  at an even band. Needs Scroll overflow panes.
+                  length where it sits, for any width (it must cover a quarter of the
+                  window). The page beside it is lengthened at an even band. Needs Scroll
+                  overflow panes.
                 </p>
               </div>
               <label class="switch">
-                <input id="paneInPlace" type="checkbox" />
+                <input id="paneInPlace" type="checkbox" aria-labelledby="paneInPlaceLabel" />
                 <span></span>
               </label>
             </div>
