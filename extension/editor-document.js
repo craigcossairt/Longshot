@@ -32,8 +32,19 @@ function arrowPts(x1, y1, x2, y2, width) {
   ];
 }
 
+// A redaction is an opaque box in one fixed color. Pixelation and blur are not
+// offered: both can leak text that is reconstructed from the remaining pixels.
+export const REDACT_FILL = "#111111";
+
 export function drawAnnotation(ctx, a, { image = null, editingTextId = null } = {}) {
   ctx.save();
+  if (a.type === "redact") {
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = REDACT_FILL;
+    ctx.fillRect(a.x, a.y, a.bw, a.bh);
+    ctx.restore();
+    return;
+  }
   ctx.strokeStyle = a.color;
   ctx.fillStyle = a.color;
   ctx.lineWidth = a.w || 3;

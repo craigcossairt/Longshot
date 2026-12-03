@@ -6,6 +6,16 @@ export function slugify(value) {
     .slice(0, 60);
 }
 
+// The Downloads subfolder from settings, made safe for chrome.downloads.
+export function downloadFolder(settings) {
+  return String(settings.downloadDirectory || "Longshot")
+    .replace(/\\/g, "/")
+    .replace(/^[a-zA-Z]:/, "")
+    .replace(/^\/+|\/+$/g, "")
+    .replace(/\.\./g, "")
+    .replace(/\/+/g, "/");
+}
+
 export function filename(record, settings) {
   const d = new Date(record.createdAt);
   const date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -19,12 +29,7 @@ export function filename(record, settings) {
     .replaceAll("{height}", String(record.height));
   name = slugify(name);
   const ext = record.format === "jpeg" ? "jpg" : record.format || "png";
-  const folder = String(settings.downloadDirectory || "Longshot")
-    .replace(/\\/g, "/")
-    .replace(/^[a-zA-Z]:/, "")
-    .replace(/^\/+|\/+$/g, "")
-    .replace(/\.\./g, "")
-    .replace(/\/+/g, "/");
+  const folder = downloadFolder(settings);
   return folder ? `${folder}/${name}.${ext}` : `${name}.${ext}`;
 }
 

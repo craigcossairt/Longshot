@@ -4,7 +4,7 @@ export { stitch } from "./stitch.js";
 export { compositeModal } from "./modal.js";
 export { cropVisible } from "./crop.js";
 export { CANVAS_MAX_AREA, CANVAS_MAX_SIDE, fitFileSize, fitLimits, limitScale } from "./fit.js";
-export { slugify, filename, uniquePath } from "./filename.js";
+export { slugify, filename, downloadFolder, uniquePath } from "./filename.js";
 export { jpegToPdfBlob } from "./pdf.js";
 export { mimeFor, usesQuality } from "./formats.js";
 export { DEFAULTS } from "./defaults.js";

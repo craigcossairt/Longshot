@@ -34,11 +34,15 @@
         <h1>Files</h1>
         <div class="toolbar-actions">
           <span id="count" class="count"></span>
+          <input type="search" id="search" placeholder="Search title, page or note" aria-label="Search captures" />
+          <button type="button" id="bundleBtn" disabled
+            title="Save the selected captures and an index.md of their notes to one folder, ready for a coding agent">Export bundle</button>
           <button type="button" id="downloadBtn" disabled>Download</button>
           <button type="button" id="deleteBtn" class="danger" disabled>Delete</button>
         </div>
       </div>
       <p id="empty" class="empty" hidden>No captures yet.</p>
+      <p id="noMatch" class="empty" hidden>No captures match this search.</p>
       <div class="table-wrap">
         <table>
           <thead>
@@ -46,6 +50,7 @@
               <th class="check"><input type="checkbox" id="selectAll" aria-label="Select all" /></th>
               <th>Capture</th>
               <th>Page</th>
+              <th>Note</th>
               <th>Size</th>
               <th>Date</th>
             </tr>

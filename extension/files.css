@@ -1,8 +1,21 @@
 main { max-width: 1100px; margin: 0 auto; padding: 28px 20px 80px; }
 h1 { font-family: Georgia, "Iowan Old Style", serif; font-weight: 500; font-size: 36px; margin: 0; }
 .toolbar { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 16px; }
-.toolbar-actions { display: flex; align-items: center; gap: 8px; }
+.toolbar-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .count { color: var(--muted); font-size: 13px; }
+input[type="search"], .note {
+  height: 36px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--fg);
+  font: inherit;
+}
+input[type="search"] { width: 220px; }
+.note { width: 100%; min-width: 180px; }
+.note.note-error { border-color: var(--danger); }
+.note:focus, input[type="search"]:focus { outline: 1px solid var(--primary); outline-offset: 0; }
 button {
   height: 36px;
   padding: 0 12px;
