@@ -29,6 +29,11 @@ function normalizeOptions(input) {
   if (!ENGINES.has(engine)) throw captureError("engine must be tiled, native, or grow", EXIT.ARGS);
   if (engine === "grow" && !fullPage) throw captureError("engine grow needs a full-page capture", EXIT.ARGS);
   if (o.growMax != null && engine !== "grow") throw captureError("growMax applies only to engine grow", EXIT.ARGS);
+  if (o.growMinHidden != null && engine !== "grow") throw captureError("growMinHidden applies only to engine grow", EXIT.ARGS);
+  if (o.beforeScreenshot != null && engine !== "grow") throw captureError("beforeScreenshot applies only to engine grow", EXIT.ARGS);
+  if (o.beforeScreenshot != null && typeof o.beforeScreenshot !== "function") {
+    throw captureError("beforeScreenshot must be a function", EXIT.ARGS);
+  }
   const format = o.format ?? "png";
   if (!FORMATS.has(format)) throw captureError("format must be png, jpeg, webp, avif, or pdf", EXIT.ARGS);
   if (o.colorScheme != null && o.colorScheme !== "light" && o.colorScheme !== "dark") {
@@ -85,6 +90,9 @@ function normalizeOptions(input) {
     allowHosts,
     wholeShell: Boolean(o.wholeShell),
     growMax: positiveInt(o.growMax, "growMax") ?? GROW_MAX_DEFAULT,
+    // Unset keeps the 50px minimum every engine uses to pick a pane.
+    growMinHidden: positiveInt(o.growMinHidden, "growMinHidden") ?? null,
+    beforeScreenshot: o.beforeScreenshot ?? null,
     setViewport: o.viewport == null ? null : { width: o.viewport.width, height: o.viewport.height },
   };
 }
@@ -105,6 +113,12 @@ function normalizeOptions(input) {
  *
  * Errors carry a numeric `code` from EXIT (6 wait-stable timeout, 7 host not
  * allowed, 2 bad options) and, for those two guards, a string `reason`.
+ *
+ * With `engine: "grow"`, `beforeScreenshot(page, info)` is awaited once, at
+ * the final window size and right before the screenshot, with the same `page`
+ * passed here; `info` is { width, height, original: { width, height }, hidden }.
+ * An error it throws reaches the caller as the same object, with the page
+ * restored.
  */
 export async function captureOnPage(page, options = {}) {
   if (!isPageLike(page)) {

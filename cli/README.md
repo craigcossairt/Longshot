@@ -100,7 +100,8 @@ What `captureOnPage(page, options)` promises:
 
 Options (all optional): `fullPage` (default `true`), `selector`, `region`,
 `engine` (`"tiled"`, `"native"`, `"grow"`), `wholeShell`, `growMax`,
-`overflow`, `format`, `maxBytes`, `out`, `url`, `viewport`, `wait`
+`growMinHidden` and `beforeScreenshot` (both for `engine: "grow"`, see
+below), `overflow`, `format`, `maxBytes`, `out`, `url`, `viewport`, `wait`
 (a delay in ms, a selector, or an array of them, run in order), `waitStable`,
 `waitTimeout`, `colorScheme`, `reducedMotion`, `hide` (array of selectors),
 `allowHosts`, `onProgress` (receives the progress lines the CLI prints).
@@ -152,6 +153,41 @@ to the pane. Two other choices:
   Longshot picks the pane without scrolling it, but a pane that was scrolled
   down returns to its top as it grows to fit. Pages using `viewport: null`
   cannot be grown.
+
+  If a step leaves as much hidden as before (a pane with a fixed height in
+  px, which does not follow the window), grow stops, puts the viewport back
+  to its original size, captures at that size, and warns that the pane did
+  not follow the window. Until 1.7.0 it kept growing to `--grow-max`, which
+  gave a tall image that was mostly empty and still cut the pane off.
+
+### Grow options in the API
+
+- `growMinHidden` (whole CSS px, default 50): how much a pane must hide before
+  grow follows it. The default is the minimum every engine uses to choose a
+  pane, so a pane that hides less (say, 30px) is not grown and its last rows
+  are cut off. Set it as low as `1` to grow for any hidden height.
+- `beforeScreenshot(page, info)`: an async function awaited once, after any
+  grow steps (each followed by two animation frames), at the final window size, and right
+  before the screenshot. `page` is the object you passed to `captureOnPage`;
+  `info` is `{ width, height, original: { width, height }, hidden }`. Use it
+  to wait for charts to finish drawing at the new size, or throw to refuse a
+  capture when something unwanted is on screen. A thrown error reaches you as
+  the same object, with the viewport, scroll and page state restored. If the
+  page grew taller during the hook, Longshot measures once more and grows
+  again within `growMax`; the hook is not called a second time.
+
+```js
+const shot = await captureOnPage(page, {
+  engine: "grow",
+  growMinHidden: 1,
+  beforeScreenshot: async (p) => {
+    await p.waitForSelector("[data-chart-ready]");
+    if (await p.locator(".toast").isVisible()) throw new Error("toast on screen");
+  },
+});
+```
+
+The CLI has neither option.
 
 ## Waiting for client-drawn content
 
