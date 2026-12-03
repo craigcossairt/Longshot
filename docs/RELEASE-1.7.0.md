@@ -83,7 +83,10 @@ extension manifest moves to 1.7.0 to match the package.
 **CLI and API:** `npm install @craigcossairt/longshot@1.7.0`
 (`-g` for the command only).
 
-**Extension:** pull the repo and reload the unpacked `extension/` folder at
-`chrome://extensions`.
+**Extension:** download `longshot-extension.zip`, extract it, and load the
+extracted folder unpacked in Chrome or Brave. To upgrade, replace the files in
+your existing extension directory and reload that installation. Keep its current
+directory and do not remove the installation, so saved captures (and their
+notes) remain accessible. No Chrome Web Store listing is published.
 
 The GitHub release also includes the npm tarball and SHA-256 checksums.
