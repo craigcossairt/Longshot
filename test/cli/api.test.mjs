@@ -995,6 +995,29 @@ describe("engine grow with more than one scroller at 1280x800", { timeout: 24000
     }
   });
 
+  it("follows a dropped scroller again when the hook makes it follow the window", async () => {
+    const { context, page } = await openPage(fixture("grow-sidebar.html", "?sidebar=fixed"), VIEW);
+    try {
+      const result = await captureOnPage(page, {
+        engine: "grow",
+        beforeScreenshot: async (p) => {
+          await p.evaluate(() => {
+            const sidebar = document.getElementById("sidebar");
+            sidebar.style.height = "";
+            sidebar.classList.remove("fixed");
+            document.getElementById("links").style.height = "3000px";
+          });
+        },
+      });
+      assert.deepEqual([result.width, result.height], [1280, 3000]);
+      assert.ok(near(pixel(decodePng(result.buffer), 120, 2980), NAV_FOOT), "the sidebar's last item is captured");
+      assert.deepEqual(result.warnings, []);
+      assert.deepEqual(page.viewportSize(), VIEW);
+    } finally {
+      await context.close();
+    }
+  });
+
   it("drops a fixed second scroller hiding less than the pane before the step runs on to the cap", async () => {
     const { context, page } = await openPage(fixture("grow-sidebar.html", "?sidebar=fixed&side=1000"), VIEW);
     try {

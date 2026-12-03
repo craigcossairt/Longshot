@@ -38,7 +38,8 @@ and nothing is uploaded.
 - `scroller` in results and verdicts still reports the one chosen pane.
 - Grow still keeps the viewport width; content to the side is cut off. The
   width warning now also counts a wide table in a sideways scroller of its
-  own (at least half the window wide, hiding 50px or more), so the example
+  own (at least half the window wide, hiding `growMinHidden` or more, 50px
+  by default), so the example
   above warns that 4000px to the side is not captured.
 
 ## Install

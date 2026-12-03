@@ -761,6 +761,8 @@ async function growFullPage(page, settings, options, state) {
   };
   let height = original.height;
   let last = await hiddenNow();
+  // The window height `last` was measured at.
+  let lastHeight = height;
   let { hidden } = last;
   // Window heights tried, with what each left hidden, to step back down to.
   const tried = [{ height, raw: last.raw }];
@@ -782,24 +784,28 @@ async function growFullPage(page, settings, options, state) {
       const next = Math.min(cap, height + step);
       if (next <= height) break;
       const prev = last;
-      const from = height;
+      const from = lastHeight;
       height = next;
       await resize(height);
       const now = await hiddenNow();
       tried.push({ height, raw: now.raw });
       last = now;
+      lastHeight = height;
       hidden = now.hidden;
+      // Measured from the last step that counted, so retries add up.
       const moved = height - from;
       // Each is judged on its own, so a scroller that follows the window cannot
       // hide a document or pane that does not, or the other way round.
       const mainStalled = prev.main > 0 && now.main >= prev.main;
       const lagging = now.others.flatMap((h, index) => (h > 0 && h >= prev.others[index] ? [index] : []));
       // A step of 16px or more moves anything that follows the window at 0.1
-      // speed or faster by over a pixel, so only a smaller one is retried for
-      // another scroller: a part-speed step sized for it could run on to the cap.
-      if (!retried && ((mainStalled && mainProgressed) || (lagging.length && moved < 16))) {
+      // speed or faster by over a pixel. Another scroller is dropped only after
+      // that much; a smaller step is retried, and a part-speed step sized for
+      // it cannot run on to the cap.
+      if ((mainStalled && mainProgressed && !retried) || (!mainStalled && lagging.length && moved < 16)) {
         retried = true;
         last = prev;
+        lastHeight = from;
         continue;
       }
       retried = false;
@@ -834,6 +840,7 @@ async function growFullPage(page, settings, options, state) {
           height = to.height;
           await resize(height);
           last = await hiddenNow();
+          lastHeight = height;
           hidden = last.hidden;
           ratio = 1;
         }
@@ -861,14 +868,21 @@ async function growFullPage(page, settings, options, state) {
       overflow = await findPane();
     }
     if (options.overflow !== false) await trackTall();
+    // The hook may have made a dropped scroller follow the window. Follow them
+    // all again; one that still does not is dropped again.
+    if (!stuck) dropped.clear();
     last = await hiddenNow();
+    lastHeight = height;
     ({ hidden } = last);
     if (!stuck && hidden > 0) await grow();
   }
   const warnings = [];
   for (const [index, drop] of dropped) {
+    // What it hides at the size captured, not when it was dropped.
+    const left = last.raw.others[index] || 0;
+    if (!left) continue;
     const name = await page.evaluate((i) => globalThis.__longshotOverflow?.tallLabel?.(i), index);
-    const message = `engine grow left ${drop.hidden}px hidden in ${name || "a scrolling element"}: it did not follow the window (still hidden at ${drop.height}px)`;
+    const message = `engine grow left ${left}px hidden in ${name || "a scrolling element"}: it did not follow the window (still hidden at ${drop.height}px)`;
     warnings.push(message);
     settings.log(`Warning: ${message}`);
   }

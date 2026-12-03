@@ -167,7 +167,8 @@ to the pane. Two other choices:
   nothing below, so the page was captured one screen tall). The tiled and
   native engines still weigh both directions. The table is still cut off at
   the side, and the width warning counts it: any visible sideways scroller
-  at least half the window wide that hides 50px or more.
+  at least half the window wide that hides `growMinHidden` or more (50px by
+  default).
 
   Other page-sized scrollers are followed too: any visible element that
   scrolls vertically, is at least half the window tall and hides at least
