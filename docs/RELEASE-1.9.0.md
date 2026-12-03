@@ -1,10 +1,36 @@
 # Longshot 1.9.0
 
 Two fixes to `--engine grow` (`engine: "grow"` in the API) for pages with more
-than one scroller. Captures still stay on your device; there is no telemetry
-and nothing is uploaded.
+than one scroller. A scrolling box that is only one part of a page no longer
+takes over a full-page capture, and the extension can lengthen a pane in place.
+Captures still stay on your device; there is no telemetry and nothing is
+uploaded.
 
-## Changed in the CLI and API
+## Changed in the extension, CLI and API
+
+- **A pane must be at least half the window wide to stand in for the page.**
+  When the document does not scroll, a full-page capture follows an inner
+  scrolling pane. Until now any pane covering a quarter of the window would
+  do, so on a dashboard with three columns, one scrolling box (a list of
+  recent items, say) took the whole capture: the extension drew it below the
+  top bar at the left edge, with the other columns gone and white space to the
+  right. A box narrower than half the window is now part of the page, and the
+  page is captured as shown, like a screen snip. Its hidden rows are not
+  captured; use the option below, or `--whole-shell` in the CLI, for those.
+  Panes that fill most of the page (Gmail, Notion and similar app shells) are
+  captured as before. `--whole-shell` and `--engine grow` still follow a pane
+  or box of any width.
+
+## Added in the extension
+
+- **Lengthen panes in place** (Options, below Scroll overflow panes; off by
+  default). Keeps the whole page and stretches the scrolling pane or box to
+  its full length where it sits, for a pane of any width. The rest of the page
+  is lengthened with it at its most even band of rows beside the pane (between
+  nav items, say), so content pinned to the top and bottom of a side column
+  stays at the top and bottom. This is what `--whole-shell` does in the CLI.
+
+## Changed in `--engine grow` (CLI and API)
 
 - **Grow picks its pane by hidden height.** Panes were scored on hidden height
   and hidden width together, so a table running off to the side in its own
@@ -32,9 +58,11 @@ and nothing is uploaded.
 
 ## Unchanged
 
-- The tiled and native engines, and the extension, choose panes as before:
-  hidden width still counts. `OVERFLOW_POLICY` in `extension/core` gains a
-  `vertical` flag, off by default; grow turns it on.
+- The tiled and native engines, and the extension, still count hidden width
+  when choosing a pane. `OVERFLOW_POLICY` in `extension/core` gains a
+  `vertical` flag, off by default (grow turns it on), and `minWidthRatio`
+  (0.5). The overflow installer's `find()` takes `anyWidth: true` to ignore
+  the latter, and `compositeShell` joins `compositeModal` in the core exports.
 - `scroller` in results and verdicts still reports the one chosen pane.
 - Grow still keeps the viewport width; content to the side is cut off. The
   width warning now also counts a wide table in a sideways scroller of its

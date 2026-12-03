@@ -135,10 +135,10 @@ New in 1.9.0, for `--engine grow` / `engine: "grow"`: the pane is chosen by
 how much it hides below, so a wide table inside it no longer takes its place
 and leaves the capture one screen tall. Grow also keeps going until every
 page-sized scroller (a sidebar whose links run past the window, say) shows
-its end, within `--grow-max`. Other engines choose panes as before.
+its end, within `--grow-max`.
 
-New in 1.10.0: tiled and native captures follow an inner pane only when it
-is at least half the window wide. A narrower scrolling box is part of the
+Also new in 1.9.0: tiled and native captures (and the extension) follow an
+inner pane only when it is at least half the window wide. A narrower scrolling box is part of the
 page, which is captured as shown. `--whole-shell` (and grow) still follow a
 box of any width and lengthen it in place.
 

@@ -140,7 +140,7 @@ compared.
 When the document does not scroll and an inner pane does, tiled captures crop
 to the pane, if it is at least half the window wide. A narrower scrolling box
 (one column of three, say) is part of the page rather than its main content,
-so tiled and native captures show the page as it is (since 1.10.0; until then
+so tiled and native captures show the page as it is (since 1.9.0; until then
 such a box took the whole capture). Two other choices, both for a pane or box
 of any width:
 
