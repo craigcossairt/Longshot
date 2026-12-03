@@ -279,6 +279,8 @@ function hitAnn(a, p) {
   const pad = 8 / zoom;
   if (isStroke(a)) {
     const tol = Math.max(10 / zoom, a.w || 3);
+    // A click without a drag leaves a one-point stroke (a highlighter dot).
+    if (a.pts.length === 1) return Math.hypot(p.x - a.pts[0].x, p.y - a.pts[0].y) < tol;
     return a.pts.some((pt, i) => {
       if (i === 0) return false;
       const q = a.pts[i - 1];

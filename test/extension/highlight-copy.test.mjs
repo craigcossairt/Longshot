@@ -141,6 +141,18 @@ it("highlighter tints the page, keeps dark text dark, and stays a stroke you can
     await waitSaved(page, id, 0);
     const { at: [cleared] } = await pixels(page, (await stored(page, id)).dataUrl, [[250, 125]]);
     assert.deepEqual(cleared, [255, 255, 255]);
+
+    // A click without a drag leaves a dot; it can be selected and deleted too.
+    await page.locator('[data-tool="highlight"]').click();
+    const dot = await canvasPoint(page, [300, 200]);
+    await page.mouse.click(dot.x, dot.y);
+    await waitSaved(page, id, 1);
+    const { at: [inked] } = await pixels(page, (await stored(page, id)).dataUrl, [[300, 200]]);
+    assert.ok(inked[2] < 190, `the dot shows: ${inked}`);
+    await page.locator('[data-tool="select"]').click();
+    await page.mouse.click(dot.x, dot.y);
+    await page.keyboard.press("Delete");
+    await waitSaved(page, id, 0);
     assert.deepEqual(errors, []);
   } finally {
     await ext.context.close();
