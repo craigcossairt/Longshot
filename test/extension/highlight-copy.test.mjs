@@ -238,3 +238,52 @@ it("Copy puts one capture, or several as one numbered image, on the clipboard", 
     await ext.context.close();
   }
 });
+
+it("Copy stays off while it runs and copies the selection it started with", { timeout: 300000 }, async () => {
+  const ext = await launchExtension();
+  try {
+    const { page, ids: [orange, green] } = await seed(ext, [
+      { title: "Checkout page", url: "https://example.test/checkout", fill: "rgb(230,140,30)" },
+      { title: "Pricing table", url: "https://example.test/pricing", fill: "rgb(30,160,80)" },
+    ]);
+    const errors = []; page.on("pageerror", (e) => errors.push(e.message));
+    await page.goto(ext.extUrl("files.html"));
+    await page.waitForSelector(`tr[data-id="${orange}"]`);
+    await ext.context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await page.evaluate(() => {
+      // A readwrite transaction kept busy makes the note save, and so the copy, wait.
+      window.holdDb = () => new Promise((ready) => {
+        const req = indexedDB.open("longshot-history");
+        req.onsuccess = () => {
+          const db = req.result;
+          const store = db.transaction(["captures"], "readwrite").objectStore("captures");
+          window.held = true;
+          const spin = () => { if (window.held) store.count().onsuccess = spin; else db.close(); };
+          spin();
+          ready();
+        };
+      });
+      window.releaseDb = () => { window.held = false; };
+    });
+    const box = (id) => page.locator(`tr[data-id="${id}"] input[type=checkbox]`);
+
+    await box(orange).check();
+    await page.locator(`tr[data-id="${orange}"] .note`).fill("slow note");
+    await page.evaluate(() => window.holdDb());
+    await page.locator("#copyBtn").click();
+    // Mid-copy, the selection changes to the other capture.
+    await box(green).check();
+    assert.equal(await page.locator("#copyBtn").isDisabled(), true, "Copy stays off while it runs");
+    await box(orange).uncheck();
+    assert.equal(await page.locator("#copyBtn").isDisabled(), true);
+    await page.evaluate(() => window.releaseDb());
+    await until(page, () => document.getElementById("count").textContent === "Copied 1 capture", null, "the copy notice");
+    assert.equal(await page.locator("#copyBtn").isDisabled(), false, "Copy is back on for the new selection");
+    assert.equal((await stored(page, orange)).note, "slow note");
+    const { at: [color] } = await pixels(page, (await clipboardImage(page)).dataUrl, [[180, 130]]);
+    assert.ok(near(color, [230, 140, 30]), `the capture selected when Copy was clicked: ${color}`);
+    assert.deepEqual(errors, []);
+  } finally {
+    await ext.context.close();
+  }
+});

@@ -25,6 +25,7 @@ const deleteBtn = document.getElementById("deleteBtn");
 let items = [];
 let notice = "";
 const selected = new Set();
+const busy = new Set();
 count.setAttribute("role", "status");
 
 function isHttp(url) {
@@ -220,8 +221,9 @@ function syncActions() {
   }
   else if (visible.length !== items.length) count.textContent = `${visible.length} of ${items.length} shown`;
   else count.textContent = `${items.length} saved`;
-  bundleBtn.disabled = n === 0;
-  copyBtn.disabled = n === 0;
+  // A copy or bundle still running keeps its button off, whatever is selected.
+  bundleBtn.disabled = n === 0 || busy.has(bundleBtn);
+  copyBtn.disabled = n === 0 || busy.has(copyBtn);
   downloadBtn.disabled = n === 0;
   deleteBtn.disabled = n === 0;
   selectAll.checked = visible.length > 0 && visible.every((item) => selected.has(item.id));
@@ -282,10 +284,13 @@ downloadBtn.addEventListener("click", async () => {
 });
 
 // Records for the selected captures, in list order, with notes saved first.
+// The selection is read once: changing it while notes save does not change
+// what is copied or exported.
 async function chosenRecords() {
-  await flushNotes(chosenInOrder().map((item) => item.id));
+  const chosen = chosenInOrder();
+  await flushNotes(chosen.map((item) => item.id));
   const records = [];
-  for (const chosenItem of chosenInOrder()) {
+  for (const chosenItem of chosen) {
     const item = await longshotHistoryGet(chosenItem.id);
     if (!item) throw new Error(`${chosenItem.title || "A capture"} was deleted in another tab.`);
     records.push(item);
@@ -294,7 +299,8 @@ async function chosenRecords() {
 }
 
 copyBtn.addEventListener("click", async () => {
-  copyBtn.disabled = true;
+  busy.add(copyBtn);
+  syncActions();
   let copied = 0;
   try {
     // Start the clipboard write while the click still counts as the user
@@ -308,12 +314,14 @@ copyBtn.addEventListener("click", async () => {
   } catch (error) {
     setNotice(`Could not copy: ${error?.message || error}`);
   } finally {
-    copyBtn.disabled = selected.size === 0;
+    busy.delete(copyBtn);
+    syncActions();
   }
 });
 
 bundleBtn.addEventListener("click", async () => {
-  bundleBtn.disabled = true;
+  busy.add(bundleBtn);
+  syncActions();
   try {
     const records = await chosenRecords();
     const result = await exportBundle(records);
@@ -321,7 +329,8 @@ bundleBtn.addEventListener("click", async () => {
   } catch (error) {
     setNotice(`Could not export bundle: ${error?.message || error}`);
   } finally {
-    bundleBtn.disabled = selected.size === 0;
+    busy.delete(bundleBtn);
+    syncActions();
   }
 });
 
