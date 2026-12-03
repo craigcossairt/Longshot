@@ -45,7 +45,8 @@ Tiled, native and whole-shell output, and grow output on pages that already
 captured fully, are byte-identical to 1.6.0 on the sticky, overflow, tall,
 app-shell, sidebar, modal and late-chart fixtures at 800x600 and 1440x900.
 The one exception is grow on the 40,000px tall fixture, which produces more
-than one hash from run to run on 1.6.0 too. `extension/core` is unchanged.
+than one hash from run to run on 1.6.0 too. `extension/core` is unchanged; the
+extension manifest moves to 1.7.0 to match the package.
 
 ## Install
 
