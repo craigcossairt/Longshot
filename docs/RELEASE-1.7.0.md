@@ -18,7 +18,9 @@ and nothing is uploaded.
   charts to finish drawing at the new size, or throw to refuse the capture.
   A thrown error reaches the caller as the same object, with the viewport and
   page state restored. If the page grew during the hook, Longshot measures
-  again and grows within `growMax`; the hook is not called again.
+  again and grows within `growMax`; the hook is not called again. That
+  includes a pane that hid too little to be chosen before the hook and was
+  filled by it: Longshot looks for the pane again after the hook.
 
 Both are validated with the other options: each applies only to
 `engine: "grow"`, `growMinHidden` must be a positive whole number and
@@ -38,6 +40,12 @@ touching the page. The CLI does not have them.
   page step after step (to 4900px at 1440x900) and still hid the content
   below the stretched banner; 1.7.0 captures the original window with the
   warning. Use the tiled engine for those pages.
+
+- **Panes sized in `vh` grow in fewer steps.** Grow measures how much each
+  step showed and sizes the next one to match, so a `calc(50vh + 90px)` pane
+  takes two or three steps instead of running out at eight. When rounding
+  leaves a step with nothing gained after earlier progress, grow tries one
+  larger step before deciding the pane is stuck.
 
 ## Unchanged
 

@@ -10,9 +10,13 @@
                      (default 30). Fixed in px, so a taller window shows all of it.
       ?pane=fixed    the pane keeps its load-time height in px instead of filling
                      the window, so growing the window never shows more of it.
+      ?pane=half     the pane is calc(50vh + 90px) tall: it follows the window at
+                     half speed, so its height lands on fractions of a pixel.
       ?draw=<ms>     after every resize, the content shows a "pending" colour
                      until <ms> later, like a chart redrawing at the new size.
                      body[data-drawn] holds the innerHeight last drawn at.
+      ?draw=hold     as above, but nothing is drawn until releaseDraw(ms) is
+                     called; after that each resize draws <ms> later.
       The last 30px of the content is a green end band.
     -->
     <style>
@@ -44,18 +48,28 @@
         pane.style.height = pane.clientHeight + "px";
         pane.classList.add("fixed");
       }
+      if (query.get("pane") === "half") {
+        pane.style.height = "calc(50vh + 90px)";
+        pane.classList.add("fixed");
+      }
       content.style.height = pane.clientHeight + Number(query.get("hide") ?? 30) + "px";
       document.body.dataset.drawn = String(innerHeight);
       if (query.has("draw")) {
         let timer = 0;
+        let delay = query.get("draw") === "hold" ? null : Number(query.get("draw"));
+        const draw = () => {
+          content.classList.remove("pending");
+          document.body.dataset.drawn = String(innerHeight);
+        };
+        globalThis.releaseDraw = (ms) => {
+          delay = ms;
+          draw();
+        };
         addEventListener("resize", () => {
           content.classList.add("pending");
           delete document.body.dataset.drawn;
           clearTimeout(timer);
-          timer = setTimeout(() => {
-            content.classList.remove("pending");
-            document.body.dataset.drawn = String(innerHeight);
-          }, Number(query.get("draw")));
+          if (delay != null) timer = setTimeout(draw, delay);
         });
       }
     </script>

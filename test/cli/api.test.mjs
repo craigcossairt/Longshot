@@ -795,11 +795,13 @@ describe("engine grow on an app shell at 1440x900", { timeout: 240000 }, () => {
   });
 
   it("captures what the hook waited for at the grown size", async () => {
-    const { context, page } = await shell("?hide=600&draw=1000");
+    const { context, page } = await shell("?hide=600&draw=hold");
     try {
-      // Control: without a hook the content is still redrawing when shot.
+      // Control: without a hook the content is still redrawing when shot. The
+      // fixture holds the redraw until released, so no timer can race the shot.
       const plain = decodePng((await captureOnPage(page, { engine: "grow" })).buffer);
       assert.ok(near(pixel(plain, 800, 400), PENDING), `control shows the redraw pending ${pixel(plain, 800, 400)}`);
+      await page.evaluate(() => globalThis.releaseDraw(300));
       const result = await captureOnPage(page, {
         engine: "grow",
         beforeScreenshot: (p) => p.waitForFunction(() => document.body.dataset.drawn === String(innerHeight)),
@@ -809,6 +811,48 @@ describe("engine grow on an app shell at 1440x900", { timeout: 240000 }, () => {
       assert.ok(near(pixel(png, 800, 400), BLUE), `drawn at the grown size ${pixel(png, 800, 400)}`);
     } finally {
       await context.close();
+    }
+  });
+
+  it("grows a pane the hook filled, though no pane hid enough before it", async () => {
+    const { context, page } = await shell("?hide=0");
+    try {
+      const result = await captureOnPage(page, {
+        engine: "grow",
+        beforeScreenshot: (p) => p.evaluate(() => {
+          const content = document.getElementById("content");
+          content.style.height = content.offsetHeight + 400 + "px";
+        }),
+      });
+      const png = decodePng(result.buffer);
+      // The pane is 844px at 900; 400px more content ends at 56 + 1244.
+      assert.equal(result.height, 1300);
+      assert.ok(near(pixel(png, 800, 56 + 1244 - 15), GREEN_END), `the end band is captured ${pixel(png, 800, 1285)}`);
+      assert.equal(result.scroller.element, "main#pane");
+      assert.deepEqual(result.warnings, []);
+      assert.deepEqual(page.viewportSize(), DESKTOP);
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("follows a pane that grows at part speed, whatever the rounding", async () => {
+    // calc(50vh + 90px) is 540px at 900. At these sizes a step that lands on a
+    // half pixel once left 1px hidden and was taken for a stuck pane.
+    for (const hide of [77, 150, 333]) {
+      const { context, page } = await shell(`?pane=half&hide=${hide}`);
+      try {
+        const result = await captureOnPage(page, { engine: "grow", growMinHidden: 1 });
+        const png = decodePng(result.buffer);
+        assert.deepEqual(result.warnings, [], `hide=${hide}`);
+        // The pane shows everything once 50vh + 90 rounds to 540 + hide.
+        assert.ok(result.height >= 900 + 2 * hide - 1, `hide=${hide}: grew to ${result.height}`);
+        const end = 56 + 540 + hide - 15;
+        assert.ok(near(pixel(png, 800, end), GREEN_END), `hide=${hide}: the end band is captured ${pixel(png, 800, end)}`);
+        assert.deepEqual(page.viewportSize(), DESKTOP);
+      } finally {
+        await context.close();
+      }
     }
   });
 
