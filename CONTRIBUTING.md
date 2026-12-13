@@ -14,18 +14,21 @@ disk and ignored.
 ## Tests
 
 ```
-node --test test/core/*.test.mjs test/cli/*.test.mjs
-node --test test/extension/*.test.mjs
+npm test
+npm run test:extension
 node tools/check-manifest.mjs
 npm run check:package
 ```
 
+The npm scripts limit simultaneous test files so a high CPU count does not
+launch a browser for every test file at once.
 The CLI tests use the installed Chrome unless `LONGSHOT_CHANNEL=chromium`. The
 extension tests load `extension/` into Playwright's Chromium (branded Chrome
 ignores `--load-extension`), so they need `npx playwright install chromium`.
 
 `npm run check:package` packs and installs the actual npm tarball in a temporary
-directory, then captures a local fixture through its installed entry point.
+directory, then captures a document and a four-panel dashboard with its
+installed command and exercises the public API.
 It prefers dependencies cached by `npm ci`, fetching registry metadata when a
 fresh runner needs it. The Playwright version stays pinned to the release lockfile.
 Use the extension Playwright harness for behavioral browser checks; no website

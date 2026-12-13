@@ -1,7 +1,5 @@
 (() => {
   const restores = [];
-  const chromeRestores = [];
-  const hiddenEls = new WeakSet();
   let cancelSelection;
   let scrollGeneration = 0;
 
@@ -14,16 +12,13 @@
       try {
         const doc = frame.contentDocument;
         if (!doc?.documentElement) return;
-        const prev = {
-          height: frame.style.height,
-          overflow: frame.style.overflow,
-        };
+        const prev = ["height", "overflow-x", "overflow-y"].map((key) =>
+          [key, frame.style.getPropertyValue(key), frame.style.getPropertyPriority(key)]);
         const next = Math.max(doc.documentElement.scrollHeight, doc.body?.scrollHeight || 0);
         frame.style.height = `${next}px`;
         frame.style.overflow = "hidden";
         pushRestore(() => {
-          frame.style.height = prev.height;
-          frame.style.overflow = prev.overflow;
+          for (const [key, value, priority] of prev) frame.style.setProperty(key, value, priority);
         });
       } catch {
         /* cross-origin */
@@ -38,7 +33,7 @@
     style.textContent = `
       html { scroll-behavior: auto !important; scrollbar-width: none !important; overflow-anchor: none !important; }
       body { scroll-behavior: auto !important; overflow-anchor: none !important; }
-      * { scroll-behavior: auto !important; }
+      * { scroll-behavior: auto !important; scroll-snap-type: none !important; }
       html::-webkit-scrollbar, body::-webkit-scrollbar, *::-webkit-scrollbar {
         width: 0 !important;
         height: 0 !important;
@@ -47,140 +42,6 @@
     `;
     document.documentElement.appendChild(style);
     pushRestore(() => style.remove());
-  }
-
-  function hideElement(el) {
-    if (hiddenEls.has(el)) return;
-    hiddenEls.add(el);
-    const prev = el.style.getPropertyValue("visibility");
-    const pri = el.style.getPropertyPriority("visibility");
-    el.style.setProperty("visibility", "hidden", "important");
-    chromeRestores.push(() => {
-      hiddenEls.delete(el);
-      if (prev) el.style.setProperty("visibility", prev, pri);
-      else el.style.removeProperty("visibility");
-    });
-  }
-
-  function resetChrome() {
-    while (chromeRestores.length) chromeRestores.pop()();
-  }
-
-  function hideFrames(anchor, vw, vh) {
-    const frames = [{ left: 0, top: 0, width: vw, height: vh, right: vw, bottom: vh }];
-    if (!anchor) return frames;
-    const left = anchor.left ?? anchor.x ?? 0;
-    const top = anchor.top ?? anchor.y ?? 0;
-    const width = anchor.width ?? anchor.w ?? 0;
-    const height = anchor.height ?? anchor.h ?? 0;
-    if (width < 8 || height < 8) return frames;
-    frames.push({
-      left,
-      top,
-      width,
-      height,
-      right: anchor.right == null ? left + width : anchor.right,
-      bottom: anchor.bottom == null ? top + height : anchor.bottom,
-    });
-    return frames;
-  }
-
-  function barMatch(box, frames, where) {
-    for (let i = 0; i < frames.length; i++) {
-      const frame = frames[i];
-      const wide = box.width > frame.width * 0.55 && box.height > 24 && box.height < 180;
-      if (!wide) continue;
-      if (where === "bottom" && box.top > frame.top + frame.height * 0.5 && box.bottom >= frame.bottom - 24) return true;
-      if (where === "top" && box.top >= frame.top - 8 && box.top < frame.top + 96) return true;
-    }
-    return false;
-  }
-
-  function absolutePinned(el, view) {
-    for (let parent = el.parentElement; parent; parent = parent.parentElement) {
-      const style = view.getComputedStyle(parent);
-      const scrolls = (parent.scrollHeight > parent.clientHeight + 1 && /(auto|scroll|overlay|hidden)/.test(style.overflowY)) ||
-        (parent.scrollWidth > parent.clientWidth + 1 && /(auto|scroll|overlay|hidden)/.test(style.overflowX));
-      if (scrolls) return false;
-      if (style.position === "fixed" || style.position === "sticky") return true;
-    }
-    return false;
-  }
-
-  function hideFloating(root = document, opts) {
-    const view = root.defaultView || window;
-    const vw = view.innerWidth || window.innerWidth;
-    const vh = view.innerHeight || window.innerHeight || vw;
-    const hideTop = !opts || opts.top !== false;
-    const hideBottom = !opts || opts.bottom !== false;
-    const barsOnly = Boolean(opts && opts.barsOnly);
-    const frames = hideFrames(opts && opts.anchor, vw, vh);
-    let nodes;
-    try {
-      nodes = root.querySelectorAll("*");
-    } catch {
-      return;
-    }
-    nodes.forEach((el) => {
-      if (el === document.documentElement || el === document.body) return;
-      if (el.id === "longshot-capture-style") return;
-      let style;
-      try {
-        style = view.getComputedStyle(el);
-      } catch {
-        return;
-      }
-      const pos = style.position;
-      const rect = el.getBoundingClientRect();
-      const width = rect.width || 0;
-      const height = rect.height || 0;
-      const left = rect.left || 0;
-      const top = rect.top || 0;
-      const box = {
-        left,
-        top,
-        width,
-        height,
-        right: rect.right == null ? left + width : rect.right,
-        bottom: rect.bottom == null ? top + height : rect.bottom,
-      };
-      if (pos === "fixed" || pos === "sticky") {
-        const sidebar = height >= vh * 0.7 && width > 0 && width <= vw * 0.45 && (left <= 8 || box.right >= vw - 8);
-        if (sidebar) return;
-        const overlay = pos === "fixed" && width >= vw * 0.7 && height >= vh * 0.7 && width * height >= vw * vh * 0.6;
-        if (overlay) return;
-        if (barMatch(box, frames, "bottom")) {
-          if (hideBottom) hideElement(el);
-          return;
-        }
-        if (barMatch(box, frames, "top")) {
-          if (hideTop) hideElement(el);
-          return;
-        }
-        if (!barsOnly && hideTop) hideElement(el);
-        return;
-      }
-      if (pos !== "absolute" || !absolutePinned(el, view)) return;
-      if (barMatch(box, frames, "bottom")) {
-        if (hideBottom) hideElement(el);
-        return;
-      }
-      const z = Number(style.zIndex);
-      if (hideTop && barMatch(box, frames, "top") && Number.isFinite(z) && z > 1) hideElement(el);
-    });
-    root.querySelectorAll("iframe, frame").forEach((frame) => {
-      try {
-        if (frame.contentDocument) {
-          hideFloating(frame.contentDocument, {
-            top: opts && opts.top,
-            bottom: opts && opts.bottom,
-            barsOnly: opts && opts.barsOnly,
-          });
-        }
-      } catch {
-        /* cross-origin */
-      }
-    });
   }
 
   function measure() {
@@ -332,55 +193,141 @@
     });
   }
 
-  chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
-    if (msg.type === "LONGSHOT_PING") {
-      sendResponse({ ok: true });
-      return;
-    }
-    if (msg.type === "LONGSHOT_CANCEL_REGION") {
-      cancelSelection?.();
-      sendResponse({ ok: true });
-      return;
-    }
-    if (msg.type === "LONGSHOT_SELECT_REGION") {
-      selectRegion().then(sendResponse);
-      return true;
-    }
-    if (msg.type === "LONGSHOT_MEASURE") {
-      injectCaptureCss();
-      if (msg.expandFrames) expandFrames();
-      const dim = measure();
-      if (msg.findOverflow && globalThis.__longshotOverflow) {
-        const overflow = globalThis.__longshotOverflow.find({ anyWidth: Boolean(msg.paneInPlace) });
-        if (overflow) dim.overflow = overflow;
+  function selectPane(panes) {
+    const eligible = panes.filter((pane) => !pane.obscured);
+    if (!eligible.length) return Promise.resolve(null);
+    return new Promise((resolve) => {
+      const host = document.createElement("div");
+      host.id = "longshot-pane-picker";
+      host.style.cssText = "all:initial;display:block;position:fixed;inset:0;z-index:2147483647;overscroll-behavior:contain";
+      const shadow = host.attachShadow({ mode: "closed" });
+      shadow.innerHTML = `
+        <style>
+          .shade { position:fixed; inset:0; background:rgb(8 8 10 / .46); }
+          button { position:fixed; padding:0; appearance:none; background:rgb(255 255 255 / .08);
+            border:2px solid #d2d6d0; cursor:pointer; border-radius:6px; }
+          button:is(:hover,:focus-visible) { outline:3px solid #ffedc9; outline-offset:-4px;
+            background:rgb(255 240 205 / .18); box-shadow:0 0 0 1px #171718; }
+          span, .hint { position:absolute; background:#19191d; color:#f8f7f3; padding:7px 10px;
+            font:500 13px/1.4 system-ui,sans-serif; border-radius:6px; box-shadow:0 2px 12px #0006; }
+          span { left:6px; top:6px; white-space:nowrap; }
+          button:is(:hover,:focus-visible) span { background:#ffedc9; color:#19191d; }
+          .hint { position:fixed; top:12px; left:50%; transform:translateX(-50%); width:max-content;
+            max-width:85vw; pointer-events:none; border:1px solid #45454b; }
+        </style>
+        <div class="shade" role="dialog" aria-label="Expand a scrolling pane" aria-modal="true"></div>
+        <div class="hint">Choose a pane to expand. Tab to move, Enter to capture, Esc to cancel.</div>`;
+      const shade = shadow.querySelector(".shade");
+      const before = document.activeElement;
+      const buttons = eligible.map((pane, i) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.style.cssText = `left:${pane.x}px;top:${pane.y}px;width:${pane.w}px;height:${pane.h}px`;
+        const label = document.createElement("span");
+        label.textContent = `Pane ${i + 1}`;
+        button.setAttribute("aria-label", `Expand pane ${i + 1}, ${pane.element}, ${pane.scrollHeight} pixels tall`);
+        button.append(label);
+        button.addEventListener("click", () => done(pane.index));
+        shade.append(button);
+        return button;
+      });
+      const abort = new AbortController();
+      const options = { capture: true, signal: abort.signal };
+      function done(index) {
+        cancelSelection = null;
+        abort.abort();
+        host.remove();
+        before?.focus?.({ preventScroll: true });
+        resolve(index);
       }
-      sendResponse(dim);
-      return;
-    }
-    if (msg.type === "LONGSHOT_HIDE_CHROME") {
-      resetChrome();
-      const preserved = globalThis.__longshotHide?.hide(msg);
-      if (!globalThis.__longshotHide) hideFloating(document, msg);
-      sendResponse({ ok: true, ...preserved });
-      return;
-    }
-    if (msg.type === "LONGSHOT_SCROLL") {
-      if (globalThis.__longshotOverflow?.active()) {
-        globalThis.__longshotOverflow.scroll(msg.x, msg.y).then(sendResponse);
+      cancelSelection = () => done(null);
+      window.addEventListener("keydown", (event) => {
+        const step = { Tab: event.shiftKey ? -1 : 1, ArrowRight: 1, ArrowDown: 1, ArrowUp: -1, ArrowLeft: -1 }[event.key];
+        event.stopImmediatePropagation();
+        if (event.key === "Escape") {
+          event.preventDefault();
+          done(null);
+        } else if (step) {
+          event.preventDefault();
+          const next = (buttons.indexOf(shadow.activeElement) + step + buttons.length) % buttons.length;
+          buttons[next].focus({ preventScroll: true });
+        }
+      }, options);
+      window.addEventListener("resize", cancelSelection, options);
+      host.addEventListener("wheel", (event) => event.preventDefault(), { passive: false });
+      document.documentElement.append(host);
+      buttons[0].focus({ preventScroll: true });
+    });
+  }
+
+  function dispatch(msg, _sender, sendResponse) {
+    const session = globalThis.__longshotOverflow;
+    switch (msg.type) {
+      case "LONGSHOT_PING":
+        sendResponse({ ok: true });
+        break;
+      case "LONGSHOT_CANCEL_REGION":
+        cancelSelection?.();
+        sendResponse({ ok: true });
+        break;
+      case "LONGSHOT_SELECT_REGION":
+        selectRegion().then(sendResponse);
         return true;
+      case "LONGSHOT_SELECT_PANE":
+        selectPane(msg.panes).then(sendResponse);
+        return true;
+      case "LONGSHOT_MEASURE": {
+        const original = { x: scrollX, y: scrollY };
+        injectCaptureCss();
+        if (msg.expandFrames) expandFrames();
+        sendResponse({ ...measure(), original, plan: session.plan({ mode: msg.mode }) });
+        break;
       }
-      scrollToPos(msg.x, msg.y).then(sendResponse);
-      return true;
+      case "LONGSHOT_PANE":
+        sendResponse(session.activate(msg.index, msg.modal));
+        break;
+      case "LONGSHOT_METRICS":
+        sendResponse(session.active() ? session.measurePane() : measure());
+        break;
+      case "LONGSHOT_PANES":
+        sendResponse(session.inventory(true));
+        break;
+      case "LONGSHOT_HIDE_CHROME":
+        if (!globalThis.__longshotHide) {
+          // A standalone content script can arrive before the installer.
+          // Request the same suppression rules as the normal capture path.
+          chrome.runtime.sendMessage({ type: "LONGSHOT_PREPARE_HIDE" })
+            .then(() => sendResponse(globalThis.__longshotHide?.hide(msg) ?? null), () => sendResponse(null));
+          return true;
+        }
+        sendResponse(globalThis.__longshotHide.hide(msg));
+        break;
+      case "LONGSHOT_SCROLL":
+        (session.active() ? session.scroll(msg.x, msg.y) : scrollToPos(msg.x, msg.y)).then(sendResponse);
+        return true;
+      case "LONGSHOT_RESTORE":
+      case "LONGSHOT_RESET": {
+        scrollGeneration += 1;
+        cancelSelection?.();
+        globalThis.__longshotHide?.reset();
+        const active = session?.active();
+        if (msg.type === "LONGSHOT_RESET") session?.finish();
+        else session?.reset();
+        if (msg.type === "LONGSHOT_RESET") {
+          while (restores.length) restores.pop()();
+        }
+        if ((!active || msg.type === "LONGSHOT_RESET") && Number.isFinite(msg.x) && Number.isFinite(msg.y)) {
+          scrollInstant(msg.x, msg.y);
+        }
+        sendResponse({ ok: true });
+        break;
+      }
     }
-    if (msg.type === "LONGSHOT_RESET") {
-      scrollGeneration += 1;
-      cancelSelection?.();
-      if (globalThis.__longshotOverflow?.active()) globalThis.__longshotOverflow.reset();
-      else if (Number.isFinite(msg.x) && Number.isFinite(msg.y)) scrollInstant(msg.x, msg.y);
-      if (globalThis.__longshotHide) globalThis.__longshotHide.reset();
-      resetChrome();
-      while (restores.length) restores.pop()();
-      sendResponse({ ok: true });
-    }
-  });
+    return false;
+  }
+
+  // Extension pages receive messages addressed to the tab via runtime.
+  // Ordinary web pages receive them directly via tabs.sendMessage.
+  if (location.protocol === "chrome-extension:") globalThis.__longshotDispatch = dispatch;
+  else chrome.runtime.onMessage.addListener(dispatch);
 })();

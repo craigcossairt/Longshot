@@ -12,7 +12,7 @@ export function sha256(buf) {
 export function verdictPath(imagePath) {
   const dot = imagePath.lastIndexOf(".");
   const slash = Math.max(imagePath.lastIndexOf("/"), imagePath.lastIndexOf("\\"));
-  if (dot > slash) return `${imagePath.slice(0, dot)}.verdict.json`;
+  if (dot > slash + 1) return `${imagePath.slice(0, dot)}.verdict.json`;
   return `${imagePath}.verdict.json`;
 }
 
@@ -27,6 +27,9 @@ export function buildVerdict({
   url,
   finalUrl,
   scroller,
+  complete = true,
+  panes = [],
+  warnings = [],
   sha256: hash,
   regions,
 }) {
@@ -41,6 +44,9 @@ export function buildVerdict({
     url,
     finalUrl: finalUrl ?? url,
     scroller: scroller ?? null,
+    complete,
+    panes,
+    warnings,
     sha256: hash,
     grid: REGION_GRID,
     regions: regions || [],
@@ -60,7 +66,21 @@ function describeScroller(value) {
   return value ? `${value.kind} ${value.element}` : "none";
 }
 
-export function compareVerdict(current, baseline) {
+const PANE_COVERAGE = ["element", "complete", "capturedWidth", "capturedHeight", "hiddenX", "hiddenY"];
+
+function validPane(pane) {
+  return pane && typeof pane.element === "string" && typeof pane.complete === "boolean" &&
+    (pane.reason == null || typeof pane.reason === "string") &&
+    Number.isFinite(pane.x) && Number.isFinite(pane.y) &&
+    ["clientWidth", "clientHeight", "scrollWidth", "scrollHeight", "capturedWidth", "capturedHeight", "hiddenX", "hiddenY"]
+      .every((key) => Number.isFinite(pane[key]) && pane[key] >= 0);
+}
+
+export function compareVerdict(current, baseline, options = {}) {
+  const { strict = false, threshold = REGION_TOLERANCE } = options;
+  if (!Number.isFinite(threshold) || threshold < 0 || threshold > 1) throw new RangeError("threshold must be between 0 and 1");
+  if (typeof strict !== "boolean") throw new TypeError("strict must be a boolean");
+  if (strict && options.threshold !== undefined) throw new TypeError("Use only one of strict or threshold");
   const reasons = [];
   const notes = [];
   // Baselines written before 1.6.0 have neither field. Compare what they do
@@ -81,6 +101,21 @@ export function compareVerdict(current, baseline) {
   } else {
     notes.push("baseline has no scroller (written before 1.6.0); scroller not compared");
   }
+  if (Object.hasOwn(baseline, "complete") && current.complete !== baseline.complete) {
+    reasons.push(`capture completeness changed (${baseline.complete} -> ${current.complete})`);
+  }
+  if (baseline.panes) {
+    const panes = current.panes || [];
+    if (panes.length !== baseline.panes.length) {
+      reasons.push(`pane count changed (${baseline.panes.length} -> ${panes.length})`);
+    }
+    baseline.panes.forEach((before, index) => {
+      const after = panes[index];
+      if (!after) return;
+      const fields = PANE_COVERAGE.filter((key) => before[key] !== after[key]);
+      if (fields.length) reasons.push(`pane ${index + 1} (${before.element}) changed: ${fields.join(", ")}`);
+    });
+  }
   for (const key of ["width", "height", "format", "engine"]) {
     if (current[key] !== baseline[key]) {
       reasons.push(`${key} changed (${baseline[key]} -> ${current[key]})`);
@@ -94,13 +129,13 @@ export function compareVerdict(current, baseline) {
   }
   const a = current.regions || [];
   const b = baseline.regions || [];
+  const changed = [];
   if (a.length && b.length && a.length === b.length) {
-    const changed = [];
     for (let i = 0; i < a.length; i++) {
       if (a[i] !== b[i]) changed.push(i);
     }
     const ratio = changed.length / a.length;
-    if (ratio > REGION_TOLERANCE) {
+    if (ratio > (strict ? 0 : threshold)) {
       const cols = Math.round(Math.sqrt(a.length)) || REGION_GRID;
       const where = changed
         .slice(0, 8)
@@ -111,7 +146,11 @@ export function compareVerdict(current, baseline) {
   } else if (a.length !== b.length) {
     reasons.push(`region grid changed (${b.length} -> ${a.length})`);
   }
-  return { divergesFromBaseline: reasons.length > 0, reasons, notes };
+  if (strict) {
+    if (!baseline.sha256 || !current.sha256) reasons.push("strict comparison needs both SHA-256 hashes");
+    else if (baseline.sha256 !== current.sha256) reasons.push("file SHA-256 changed");
+  }
+  return { divergesFromBaseline: reasons.length > 0, reasons, notes, changedRegions: changed };
 }
 
 export function parseBaseline(rawText) {
@@ -137,6 +176,16 @@ export function parseBaseline(rawText) {
   if (Object.hasOwn(baseline, "finalUrl") && typeof baseline.finalUrl !== "string") {
     return { error: "baseline unreadable: finalUrl is malformed" };
   }
+  if (Object.hasOwn(baseline, "complete") && typeof baseline.complete !== "boolean") {
+    return { error: "baseline unreadable: complete is malformed" };
+  }
+  if (Object.hasOwn(baseline, "panes") && (!Array.isArray(baseline.panes) || !baseline.panes.every(validPane))) {
+    return { error: "baseline unreadable: panes are malformed" };
+  }
+  if (Object.hasOwn(baseline, "warnings") &&
+      (!Array.isArray(baseline.warnings) || baseline.warnings.some((warning) => typeof warning !== "string"))) {
+    return { error: "baseline unreadable: warnings are malformed" };
+  }
   return { baseline };
 }
 
@@ -149,18 +198,18 @@ export function readBaselineFile(path) {
   }
 }
 
-export function compareToBaseline(current, rawText) {
+export function compareToBaseline(current, rawText, options) {
   const parsed = parseBaseline(rawText);
   return parsed.error
     ? { divergesFromBaseline: true, reasons: [parsed.error] }
-    : compareVerdict(current, parsed.baseline);
+    : compareVerdict(current, parsed.baseline, options);
 }
 
-export function compareToBaselineFile(current, path) {
+export function compareToBaselineFile(current, path, options) {
   const parsed = readBaselineFile(path);
   return parsed.error
     ? { divergesFromBaseline: true, reasons: [parsed.error] }
-    : compareVerdict(current, parsed.baseline);
+    : compareVerdict(current, parsed.baseline, options);
 }
 
 export function assertBaselineSafeOutput(imagePath, baselinePath) {

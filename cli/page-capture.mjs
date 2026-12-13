@@ -1,13 +1,16 @@
 // Capture logic that works on a Playwright Page someone else created.
 // This module must not import playwright: the public API path runs on a Page
 // from the caller's own Playwright install. Only duck-typed Page methods are used.
-import { mkdirSync, writeFileSync, existsSync } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { dirname, resolve } from "node:path";
-import { REGION_GRID, assertBaselineSafeOutput, sha256 } from "./verdict.mjs";
+import { resolve } from "node:path";
+import { REGION_GRID, sha256 } from "./verdict.mjs";
+import { writeCapture } from "./output.mjs";
 import {
   CANVAS_MAX_SIDE,
-  CAPTURE_DELAYS,
+  captureLayout,
+  fitLayout,
+  paintLayout,
+  visibleCoverage,
   DEFAULTS,
   HIDE_POLICY,
   OVERFLOW_POLICY,
@@ -18,8 +21,7 @@ import {
   jpegToPdfBlob,
   limitScale,
   mimeFor,
-  runTiledCapture,
-  uniquePath,
+  stitch,
   usesQuality,
 } from "../extension/core/index.js";
 import { EXIT, GROW_MAX_DEFAULT, WAIT_TIMEOUT_DEFAULT } from "./args.mjs";
@@ -28,7 +30,7 @@ import { assertUrlAllowed, checkUrlAllowed, normalizeAllowHosts } from "./host-g
 export const CAPTURE_CSS = `
   html { scroll-behavior: auto !important; scrollbar-width: none !important; overflow-anchor: none !important; }
   body { scroll-behavior: auto !important; overflow-anchor: none !important; }
-  * { scroll-behavior: auto !important; }
+  * { scroll-behavior: auto !important; scroll-snap-type: none !important; }
   html::-webkit-scrollbar, body::-webkit-scrollbar, *::-webkit-scrollbar {
     width: 0 !important;
     height: 0 !important;
@@ -43,13 +45,27 @@ export function captureError(message, code, reason) {
   return error;
 }
 
-function bufToDataUrl(buf) {
-  return `data:image/png;base64,${Buffer.from(buf).toString("base64")}`;
-}
 
-function dataUrlToBytes(dataUrl) {
-  const comma = String(dataUrl).indexOf(",");
-  return new Uint8Array(Buffer.from(String(dataUrl).slice(comma + 1), "base64"));
+// Chromium occasionally has no composited frame available for a screenshot.
+// Give it one more chance, without repeating navigation, waits or user hooks.
+async function screenshot(page, options, target = page) {
+  if (!page.on || !page.off) return target.screenshot(options);
+  let moved = false;
+  const onNavigate = (frame) => { if (frame === page.mainFrame()) moved = true; };
+  page.on("framenavigated", onNavigate);
+  try {
+    return await target.screenshot(options);
+  } catch (error) {
+    if (moved || page.isClosed() ||
+        !error?.message?.includes("Protocol error (Page.captureScreenshot): Unable to capture screenshot")) throw error;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    if (moved || page.isClosed()) throw error;
+    const bytes = await target.screenshot(options);
+    if (moved) throw error;
+    return bytes;
+  } finally {
+    page.off("framenavigated", onNavigate);
+  }
 }
 
 function asUint8(value) {
@@ -69,7 +85,7 @@ function hideRules(selectors) {
 
 // Inspector styles work with strict page CSP without disabling that CSP. The
 // session stays open so the same sheet can be emptied when the capture ends.
-async function installStyles(page, state, hide) {
+async function installStyles(page, state, hide, fullPage) {
   let session;
   try {
     session = await page.context().newCDPSession(page);
@@ -83,7 +99,8 @@ async function installStyles(page, state, hide) {
   const { styleSheetId } = await session.send("CSS.createStyleSheet", { frameId: frameTree.frame.id });
   state.styleSheetId = styleSheetId;
   const extra = hideRules(hide);
-  await session.send("CSS.setStyleSheetText", { styleSheetId, text: extra ? `${CAPTURE_CSS}\n${extra}\n` : CAPTURE_CSS });
+  await session.send("CSS.setStyleSheetText", { styleSheetId,
+    text: [fullPage && CAPTURE_CSS, extra].filter(Boolean).join("\n") });
   // The sheet stays applied with the agents off. Leaving them on streams every
   // DOM and style change of the capture over CDP and roughly doubles its time.
   await session.send("CSS.disable");
@@ -275,163 +292,39 @@ async function describeOverflow(page, overflow, dim) {
   return { kind: "modal", element: "dialog", scrollHeight: dim.viewportHeight, clientHeight: dim.viewportHeight };
 }
 
-async function captureViewportPng(page) {
-  const buf = await page.screenshot({ type: "png", fullPage: false, animations: "disabled" });
-  return bufToDataUrl(buf);
-}
-
-async function encodeInPage(page, shots, { fullW, fullH, dpr }, settings, place = null) {
-  const payload = shots.map((shot) => ({
-    x: shot.x,
-    y: shot.y,
-    bottomRects: shot.bottomRects || [],
-    bytes: dataUrlToBytes(shot.dataUrl),
-  }));
-  const mime = settings.format === "pdf" ? "image/jpeg" : mimeFor(settings.format);
-  const outputW = place ? place.width + Math.max(0, fullW * dpr - place.crop.w * dpr) : fullW * dpr;
-  const outputH = place ? place.height + Math.max(0, fullH * dpr - place.crop.h * dpr) : fullH * dpr;
-  const scale = limitScale(outputW, outputH, settings, place ? (s) => {
-    const k = dpr * s;
-    return {
-      width: Math.max(1, Math.round(place.width * s)) + Math.max(0, Math.max(1, Math.round(fullW * k)) - Math.round(place.crop.w * k)),
-      height: Math.max(1, Math.round(place.height * s)) + Math.max(0, Math.max(1, Math.round(fullH * k)) - Math.round(place.crop.h * k)),
-    };
-  } : undefined);
-  const raw = await page.evaluate(
-    async ({ shots, geom, mime, quality, place }) => {
-      // Scale before allocating, including the surrounding viewport of a modal.
-      const k = geom.dpr * geom.scale;
-      const canvas = new OffscreenCanvas(
-        Math.max(1, Math.round(geom.fullW * k)),
-        Math.max(1, Math.round(geom.fullH * k)),
-      );
-      const ctx = canvas.getContext("2d");
-      ctx.imageSmoothingEnabled = true;
-      ctx.imageSmoothingQuality = "high";
-      for (let i = shots.length - 1; i >= 0; i--) {
-        const shot = shots[i];
-        const bmp = await createImageBitmap(new Blob([shot.bytes], { type: "image/png" }));
-        const x0 = Math.round(shot.x * k);
-        const y0 = Math.round(shot.y * k);
-        const x1 = Math.round((shot.x * geom.dpr + bmp.width) * geom.scale);
-        const y1 = Math.round((shot.y * geom.dpr + bmp.height) * geom.scale);
-        ctx.drawImage(bmp, x0, y0, Math.max(1, x1 - x0), Math.max(1, y1 - y0));
-        bmp.close();
+async function encodeInPage(page, result, dpr, settings) {
+  const { scale, layout } = fitLayout(result, dpr, settings);
+  const format = settings.format === "pdf" ? "jpeg" : settings.format;
+  const mime = mimeFor(format);
+  const quality = usesQuality(format) ? settings.quality : 1;
+  // Pass handles directly so a caller's Playwright instance owns all of them.
+  // Keep the decoded canvases in Chromium until the final encode.
+  const images = await page.evaluateHandle(() => []);
+  try {
+    for (const { shots, fullW, fullH } of result.layers) {
+      const image = await page.evaluateHandle(stitch, {
+        shots: shots.map(({ dataUrl, ...rest }) => ({ ...rest, bytes: new Uint8Array(dataUrl) })),
+        fullW, fullH, dpr, scale,
+      });
+      try {
+        await images.evaluate((parts, part) => { parts.push(part); }, image);
+      } finally {
+        await image.dispose();
       }
-      // The last tile's footer must paint over the preceding tile's overlap.
-      for (const shot of shots) {
-        if (!shot.bottomRects.length) continue;
-        const bmp = await createImageBitmap(new Blob([shot.bytes], { type: "image/png" }));
-        for (const rect of shot.bottomRects) {
-          const sx = Math.max(0, Math.round(rect.x * geom.dpr));
-          const sy = Math.max(0, Math.round(rect.y * geom.dpr));
-          const right = Math.min(bmp.width, Math.round((rect.x + rect.w) * geom.dpr));
-          const bottom = Math.min(bmp.height, Math.round((rect.y + rect.h) * geom.dpr));
-          if (right <= sx || bottom <= sy) continue;
-          const x0 = Math.round((shot.x * geom.dpr + sx) * geom.scale);
-          const y0 = Math.round((shot.y * geom.dpr + sy) * geom.scale);
-          const x1 = Math.round((shot.x * geom.dpr + right) * geom.scale);
-          const y1 = Math.round((shot.y * geom.dpr + bottom) * geom.scale);
-          if (x1 > x0 && y1 > y0) ctx.drawImage(bmp, sx, sy, right - sx, bottom - sy,
-            x0, y0, x1 - x0, y1 - y0);
-        }
-        bmp.close();
-      }
-      let out = canvas;
-      if (place?.base && place.crop) {
-        const baseBmp = await createImageBitmap(new Blob([place.base], { type: "image/png" }));
-        let baseW = Math.max(1, Math.round(baseBmp.width * geom.scale));
-        const baseH = Math.max(1, Math.round(baseBmp.height * geom.scale));
-        const extraW = Math.max(0, canvas.width - Math.round(place.crop.w * k));
-        const base = new OffscreenCanvas(baseW + extraW, baseH);
-        const bctx = base.getContext("2d");
-        bctx.drawImage(baseBmp, 0, 0, baseW, baseH);
-        if (extraW > 0) {
-          const cut = Math.min(baseW, Math.max(0, Math.round((place.crop.x + place.crop.w) * k)));
-          const sampleY = Math.max(0, Math.min(baseH - 1, Math.round(place.crop.y * k) + 2));
-          const left = Math.round(place.crop.x * k) - 2;
-          const right = Math.round((place.crop.x + place.crop.w) * k) + 2;
-          const pixel = bctx.getImageData(left >= 0 ? left : right < baseW ? right : 0, sampleY, 1, 1).data;
-          bctx.fillStyle = `rgba(${pixel[0]}, ${pixel[1]}, ${pixel[2]}, ${pixel[3] / 255})`;
-          bctx.fillRect(cut, 0, extraW, baseH);
-          if (baseW > cut) bctx.drawImage(baseBmp, cut / geom.scale, 0, (baseW - cut) / geom.scale, baseBmp.height,
-            cut + extraW, 0, baseW - cut, baseH);
-          baseW += extraW;
-        }
-        const extra = Math.max(0, canvas.height - Math.round(place.crop.h * k));
-        const merged = new OffscreenCanvas(baseW, baseH + extra);
-        const mctx = merged.getContext("2d");
-        mctx.drawImage(base, 0, 0);
-        if (extra > 0 && place.shell) {
-          // App shell: stretch the frame at the most uniform row band beside
-          // the pane (between nav items, say), so content anchored to the top
-          // and bottom of a nav rail stays at the top and bottom.
-          const top = Math.max(0, Math.min(baseH - 1, Math.round(place.crop.y * k)));
-          const bottom = Math.max(top + 1, Math.min(baseH, Math.round((place.crop.y + place.crop.h) * k)));
-          const px0 = Math.max(0, Math.round(place.crop.x * k));
-          const px1 = Math.min(baseW, Math.round((place.crop.x + place.crop.w) * k));
-          const pixels = bctx.getImageData(0, 0, baseW, baseH).data;
-          const sameRow = (r) => {
-            const a = r * baseW * 4;
-            const b = (r + 1) * baseW * 4;
-            for (let x = 0; x < baseW; x++) {
-              if (x >= px0 && x < px1) continue;
-              const o = x * 4;
-              if (pixels[a + o] !== pixels[b + o] || pixels[a + o + 1] !== pixels[b + o + 1] ||
-                  pixels[a + o + 2] !== pixels[b + o + 2] || pixels[a + o + 3] !== pixels[b + o + 3]) return false;
-            }
-            return true;
-          };
-          let bestStart = bottom - 1;
-          let bestLen = 0;
-          let runStart = -1;
-          for (let r = top; r < bottom - 1; r++) {
-            if (sameRow(r)) {
-              if (runStart < 0) runStart = r;
-              const len = r - runStart + 1;
-              if (len > bestLen) {
-                bestLen = len;
-                bestStart = runStart;
-              }
-            } else runStart = -1;
-          }
-          const split = bestLen ? bestStart + Math.floor(bestLen / 2) : bottom - 1;
-          mctx.imageSmoothingEnabled = false;
-          mctx.drawImage(base, 0, split, baseW, 1, 0, split + 1, baseW, extra);
-          const below = baseH - split - 1;
-          if (below > 0) mctx.drawImage(base, 0, split + 1, baseW, below, 0, split + 1 + extra, baseW, below);
-          mctx.imageSmoothingEnabled = true;
-        } else if (extra > 0) {
-          const cut = Math.min(baseH, Math.max(0, Math.round((place.crop.y + place.crop.h) * k)));
-          const sampleY = Math.max(0, Math.min(baseH - 1, Math.round(place.crop.y * k) + 2));
-          const left = Math.round(place.crop.x * k) - 2;
-          const right = Math.round((place.crop.x + place.crop.w) * k) + 2;
-          const sampleX = left >= 0 ? left : right < baseW ? right : 0;
-          const pixel = mctx.getImageData(sampleX, sampleY, 1, 1).data;
-          mctx.fillStyle = `rgba(${pixel[0]}, ${pixel[1]}, ${pixel[2]}, ${pixel[3] / 255})`;
-          mctx.fillRect(0, cut, merged.width, extra);
-          const below = baseH - cut;
-          if (below > 0) {
-            mctx.drawImage(base, 0, cut, baseW, below,
-              0, cut + extra, baseW, below);
-          }
-        }
-        mctx.drawImage(canvas, Math.round(place.crop.x * k), Math.round(place.crop.y * k));
-        baseBmp.close();
-        out = merged;
-      }
-      const blob = await out.convertToBlob({ type: mime, quality });
-      return { data: new Uint8Array(await blob.arrayBuffer()), type: blob.type, width: out.width, height: out.height };
-    },
-    {
-      shots: payload,
-      geom: { fullW, fullH, dpr, scale },
-      mime,
-      quality: usesQuality(settings.format === "pdf" ? "jpeg" : settings.format) ? settings.quality : 1,
-      place,
-    },
-  );
-  return encodedResult(raw, mime);
+    }
+    const canvas = await images.evaluateHandle(paintLayout, layout);
+    try {
+      const raw = await canvas.evaluate(async (out, options) => {
+        const blob = await out.convertToBlob(options);
+        return { data: new Uint8Array(await blob.arrayBuffer()), type: blob.type, width: out.width, height: out.height };
+      }, { type: mime, quality });
+      return encodedResult(raw, mime);
+    } finally {
+      await canvas.dispose();
+    }
+  } finally {
+    await images.dispose();
+  }
 }
 
 async function reencodeEncoded(page, encoded, { width, height, mime, quality }) {
@@ -494,124 +387,44 @@ function delay(ms) {
 }
 
 async function tiledFullPage(page, settings, options) {
-  const progress = settings.log;
   const dim = await measure(page);
-  const overflow =
-    options.overflow !== false ? await page.evaluate(() => globalThis.__longshotOverflow?.find() || null) : null;
-  const scroller = await describeOverflow(page, overflow, dim);
-  const captureDim = overflow
-    ? {
-        ...dim,
-        scrollX: overflow.scrollLeft,
-        scrollY: overflow.scrollTop,
-        scrollWidth: overflow.scrollWidth,
-        scrollHeight: overflow.scrollHeight,
-        viewportWidth: overflow.clientWidth,
-        viewportHeight: overflow.clientHeight,
-      }
-    : dim;
-  let lastCrop = overflow?.crop || null;
-  if (overflow?.kind === "modal" && overflow.fits) {
-    progress("Modal fits the viewport");
-    try {
-      const buf = await page.screenshot({ type: "png", fullPage: false, animations: "disabled" });
-      const encoded = await reencodePng(page, buf, settings);
-      return { encoded, dim, tiles: 1, scroller };
-    } finally {
-      await page.evaluate(() => globalThis.__longshotOverflow?.reset());
-    }
-  }
-  const shell = Boolean(options.wholeShell && overflow && overflow.kind !== "modal");
-  let modalBase = null;
-  if (overflow?.kind === "modal") {
-    progress(`Modal ${overflow.clientWidth}×${overflow.scrollHeight}`);
-    modalBase = await page.screenshot({ type: "png", fullPage: false, animations: "disabled" });
-  } else if (overflow) {
-    progress(`Overflow pane ${overflow.scrollWidth}×${overflow.scrollHeight}${shell ? " in its frame" : ""}`);
-    if (shell) modalBase = await page.screenshot({ type: "png", fullPage: false, animations: "disabled" });
-  } else {
-    progress(`Page ${dim.scrollWidth}×${dim.scrollHeight} @ ${dim.devicePixelRatio}x`);
-  }
-  const result = await runTiledCapture({
-    mode: "full",
-    dim: captureDim,
-    delays: CAPTURE_DELAYS,
-    delay,
-    scroll: async (x, y) => {
-      if (overflow) {
-        const pos = await page.evaluate(async ({ x, y }) => globalThis.__longshotOverflow.scroll(x, y), { x, y });
-        if (pos?.crop) lastCrop = pos.crop;
-        return pos;
-      }
-      return page.evaluate(async ({ x, y }) => {
-        const root = document.scrollingElement || document.documentElement;
-        const maxX = Math.max(0, root.scrollWidth - window.innerWidth);
-        const maxY = Math.max(0, root.scrollHeight - window.innerHeight);
-        const tx = Math.min(Math.max(0, x), maxX);
-        const ty = Math.min(Math.max(0, y), maxY);
-        try {
-          window.scrollTo({ left: tx, top: ty, behavior: "instant" });
-        } catch {
-          window.scrollTo(tx, ty);
-        }
-        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-        return { x: window.scrollX, y: window.scrollY };
-      }, { x, y });
+  const mode = options.overflow === false ? "preserve" : options.paneSelector ? "selected"
+    : options.wholeShell ? "all" : options.panes || "auto";
+  const plan = await page.evaluate((opts) => globalThis.__longshotOverflow.plan(opts),
+    { mode, selector: options.paneSelector });
+  if (plan.error) throw captureError(`${plan.error}: ${options.paneSelector}`, plan.invalid ? EXIT.ARGS : EXIT.TARGET);
+  let active = false;
+  const result = await captureLayout({
+    dim, mode, plan, delay, keepFrame: mode !== "auto", expandHint: "Use --panes all to include it.",
+    activate: (index, modal) => {
+      active = true;
+      return page.evaluate(({ index, modal }) => globalThis.__longshotOverflow.activate(index, modal), { index, modal });
     },
-    hideChrome: async (opts) => {
-      const anchor = lastCrop?.w ? { x: lastCrop.x, y: lastCrop.y, w: lastCrop.w, h: lastCrop.h } : null;
-      const hidden = await page.evaluate(
-        (payload) => globalThis.__longshotHide?.hide(payload),
-        {
-          top: opts?.top !== false,
-          bottom: opts?.bottom !== false,
-          barsOnly: overflow?.kind === "modal",
-          anchor,
-        },
-      );
-      if (!lastCrop) return hidden;
-      return { bottomRects: (hidden?.bottomRects || []).map((rect) => {
-        const x = Math.max(0, rect.x - lastCrop.x);
-        const y = Math.max(0, rect.y - lastCrop.y);
-        return { x, y, w: Math.min(lastCrop.w, rect.x + rect.w - lastCrop.x) - x,
-          h: Math.min(lastCrop.h, rect.y + rect.h - lastCrop.y) - y };
-      }).filter((rect) => rect.w > 0 && rect.h > 0) };
-    },
-    reset: async (orig) => {
-      await page.evaluate(({ x, y, usedOverflow }) => {
-        if (usedOverflow) globalThis.__longshotOverflow?.reset();
-        else {
-          try {
-            window.scrollTo({ left: x, top: y, behavior: "instant" });
-          } catch {
-            window.scrollTo(x, y);
-          }
-        }
-        globalThis.__longshotHide?.reset();
-      }, { x: orig.x, y: orig.y, usedOverflow: Boolean(overflow) });
-    },
-    captureTile: async () => {
-      if (lastCrop?.w && lastCrop?.h) {
-        const buf = await page.screenshot({
-          type: "png",
-          animations: "disabled",
-          clip: { x: lastCrop.x, y: lastCrop.y, width: lastCrop.w, height: lastCrop.h },
-        });
-        return bufToDataUrl(buf);
-      }
-      return captureViewportPng(page);
-    },
-    onProgress: ({ text }) => progress(text),
+    inventory: () => page.evaluate(() => globalThis.__longshotOverflow.inventory(true)),
+    measure: () => active ? page.evaluate(() => globalThis.__longshotOverflow.measurePane()) : measure(page),
+    scroll: (x, y) => page.evaluate(async ({ x, y }) => {
+      if (globalThis.__longshotOverflow.active()) return globalThis.__longshotOverflow.scroll(x, y);
+      window.scrollTo({ left: x, top: y, behavior: "instant" });
+      await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+      return { x: window.scrollX, y: window.scrollY };
+    }, { x, y }),
+    hideChrome: (opts) => page.evaluate((opts) => globalThis.__longshotHide.hide(opts), opts),
+    restore: (orig) => page.evaluate(({ x, y }) => {
+      globalThis.__longshotHide.reset();
+      if (globalThis.__longshotOverflow.active()) globalThis.__longshotOverflow.reset();
+      else window.scrollTo({ left: x, top: y, behavior: "instant" });
+    }, orig),
+    captureTile: (crop) => screenshot(page, {
+      type: "png", fullPage: false, animations: "disabled",
+      ...(crop && { clip: { x: crop.x, y: crop.y, width: crop.w, height: crop.h } }),
+    }),
+    onProgress: ({ text }) => settings.log(text),
   });
-  progress("Stitching");
-  const dpr = dim.devicePixelRatio || 1;
-  const place = modalBase
-    ? { base: new Uint8Array(modalBase), crop: overflow.crop, dpr, shell,
-        width: modalBase.readUInt32BE(16), height: modalBase.readUInt32BE(20) }
-    : null;
-  let encoded = await encodeInPage(page, result.shots, { fullW: result.fullW, fullH: result.fullH, dpr }, settings, place);
-  encoded = await applyByteBudget(page, encoded, settings);
-  return { encoded, dim: captureDim, tiles: result.tiles, scroller };
+  settings.log("Stitching");
+  const rendered = await encodeInPage(page, result, dim.devicePixelRatio || 1, settings);
+  const encoded = await applyByteBudget(page, rendered, settings);
+  const { tiles, scroller, panes, complete, warnings } = result;
+  return { encoded, dim, tiles, scroller, panes, complete, warnings };
 }
 
 async function reencodePng(page, buf, settings) {
@@ -673,36 +486,40 @@ async function regionHashesInPage(page, data, mime) {
 
 async function visibleCapture(page, settings) {
   const dim = await measure(page);
-  const buf = await page.screenshot({ type: "png", fullPage: false, animations: "disabled" });
+  const buf = await screenshot(page, { type: "png", fullPage: false });
   return { encoded: await reencodePng(page, buf, settings), dim, tiles: 1, scroller: null };
 }
 
-async function nativeFullPage(page, settings) {
+async function nativeFullPage(page, settings, options) {
   settings.log("Native full-page screenshot (sticky chrome is not suppressed)");
   const dim = await measure(page);
   const scroller = documentScroller(dim);
   const dpr = dim.devicePixelRatio || 1;
+  const panes = (await page.evaluate(() => globalThis.__longshotOverflow.inventory(true))).map(visibleCoverage);
+  const warnings = options.overflow !== false && panes.some((p) => !p.complete)
+    ? ["Native full-page capture leaves scrolling panels as shown. Use tiled capture with --panes all to expand them."] : [];
+  const info = { dim, scroller, panes, warnings };
   // A bitmap taller than the canvas limit cannot be decoded whole in the page, so
   // tall pages are shot in slices and stitched (scaled) like tiled captures.
   const sliceH = Math.floor(CANVAS_MAX_SIDE / 2 / dpr);
   if (dim.scrollHeight <= sliceH) {
-    const buf = await page.screenshot({ type: "png", fullPage: true, animations: "disabled" });
-    return { encoded: await reencodePng(page, buf, settings), dim, tiles: 1, scroller };
+    const buf = await screenshot(page, { type: "png", fullPage: true, animations: "disabled" });
+    return { encoded: await reencodePng(page, buf, settings), tiles: 1, ...info };
   }
   const shots = [];
   for (let y = 0; y < dim.scrollHeight; y += sliceH) {
-    const buf = await page.screenshot({
+    const buf = await screenshot(page, {
       type: "png",
       fullPage: true,
       animations: "disabled",
       clip: { x: 0, y, width: dim.scrollWidth, height: Math.min(sliceH, dim.scrollHeight - y) },
     });
-    shots.push({ x: 0, y, dataUrl: bufToDataUrl(buf) });
+    shots.push({ x: 0, y, dataUrl: buf });
   }
   settings.log("Stitching");
-  let encoded = await encodeInPage(page, shots, { fullW: dim.scrollWidth, fullH: dim.scrollHeight, dpr }, settings);
+  let encoded = await encodeInPage(page, { layers: [{ shots, fullW: dim.scrollWidth, fullH: dim.scrollHeight }] }, dpr, settings);
   encoded = await applyByteBudget(page, encoded, settings);
-  return { encoded, dim, tiles: shots.length, scroller };
+  return { encoded, tiles: shots.length, ...info };
 }
 
 // Playwright's setViewportSize also sets the emulated screen to the new size,
@@ -913,11 +730,17 @@ async function growFullPage(page, settings, options, state) {
     warnings.push(message);
     settings.log(`Warning: ${message}`);
   }
-  const buf = await page.screenshot({ type: "png", fullPage: false, animations: "disabled" });
+  const buf = await screenshot(page, { type: "png", fullPage: false, animations: "disabled" });
   const dim = await measure(page);
   // Report the scroller as captured, at the grown size.
   const scroller = await describeOverflow(page, overflow, dim);
-  return { encoded: await reencodePng(page, buf, settings), dim, tiles: 1, scroller, warnings };
+  const panes = (await page.evaluate(() => globalThis.__longshotOverflow.inventory(true))).map(visibleCoverage);
+  const partial = options.overflow !== false && panes.some((p) => !p.complete);
+  const complete = !partial && !warnings.length;
+  if (partial && !warnings.length && (options.requireComplete || options.panes === "all")) {
+    warnings.push("Some panels still have hidden content after growing the viewport. Try tiled capture with --panes all.");
+  }
+  return { encoded: await reencodePng(page, buf, settings), dim, tiles: 1, scroller, warnings, panes, complete };
 }
 
 async function selectorCapture(page, options, settings) {
@@ -927,13 +750,13 @@ async function selectorCapture(page, options, settings) {
     throw captureError(`Selector not found: ${options.selector}`, EXIT.TARGET);
   }
   const dim = await measure(page);
-  const buf = await loc.screenshot({ type: "png", animations: "disabled" });
+  const buf = await screenshot(page, { type: "png", animations: "disabled" }, loc);
   return { encoded: await reencodePng(page, buf, settings), dim, tiles: 1, scroller: null };
 }
 
 async function regionCapture(page, options, settings) {
   const dim = await measure(page);
-  const buf = await page.screenshot({
+  const buf = await screenshot(page, {
     type: "png",
     animations: "disabled",
     clip: {
@@ -982,7 +805,7 @@ function outputTarget(options, encoded, dim, settings) {
     createdAt: Date.now(),
   };
   const leaf = filename(record, settings).split("/").pop();
-  return uniquePath(resolve(options.out || leaf), existsSync);
+  return resolve(options.out || leaf);
 }
 
 // Records the window scroll and every scrolled or scrollable element, so the
@@ -1037,7 +860,7 @@ async function cleanup(page, state) {
   }
   if (state.touched) {
     await Promise.resolve().then(() => page.evaluate(() => {
-      try { globalThis.__longshotOverflow?.reset(); } catch { /* page navigated */ }
+      try { globalThis.__longshotOverflow?.finish(); } catch { /* page navigated */ }
       try { globalThis.__longshotHide?.reset(); } catch { /* page navigated */ }
       delete globalThis.__longshotOverflow;
       delete globalThis.__longshotHide;
@@ -1180,9 +1003,7 @@ async function capturePageNow(page, options, settings) {
     // before the capture can scroll it.
     await saveScroll();
 
-    state.touched = true;
-    await installStyles(page, state, options.hide);
-    await page.evaluate(installHideSession, HIDE_POLICY);
+    if (options.fullPage || options.hide?.length) await installStyles(page, state, options.hide, options.fullPage);
     // Grow picks its pane by hidden height alone, since it only adds height: a
     // wide table inside the pane must not outscore the pane. growMinHidden
     // lowers (or raises) the hidden height a pane needs before grow will follow
@@ -1191,11 +1012,16 @@ async function capturePageNow(page, options, settings) {
     // it, so a pane of any width will do; tiled and native take a pane only
     // when it is the page's main content (OVERFLOW_POLICY.minWidthRatio).
     const policy = options.fullPage && options.engine === "grow"
-      ? { ...OVERFLOW_POLICY, minWidthRatio: 0, vertical: true, ...(options.growMinHidden ? { minExtra: options.growMinHidden } : {}) }
+      ? { ...OVERFLOW_POLICY, minWidthRatio: 0, vertical: true,
+          minExtra: options.growMinHidden ?? (options.panes === "all" ? 1 : OVERFLOW_POLICY.minExtra) }
       : options.wholeShell
         ? { ...OVERFLOW_POLICY, minWidthRatio: 0 }
         : OVERFLOW_POLICY;
-    await page.evaluate(bindOverflowCapture, policy);
+    if (options.fullPage) {
+      state.touched = true;
+      await page.evaluate(installHideSession, HIDE_POLICY);
+      await page.evaluate(bindOverflowCapture, policy);
+    }
 
     if (settings.outputIsPdf) settings = { ...settings, pdfTitle: await page.title() || "Page" };
     let result;
@@ -1203,7 +1029,7 @@ async function capturePageNow(page, options, settings) {
     try {
       if (options.selector) result = await selectorCapture(page, options, settings);
       else if (options.region) result = await regionCapture(page, options, settings);
-      else if (options.fullPage && options.engine === "native") result = await nativeFullPage(page, settings);
+      else if (options.fullPage && options.engine === "native") result = await nativeFullPage(page, settings, options);
       else if (options.fullPage && options.engine === "grow") result = await growFullPage(page, settings, options, state);
       else if (options.fullPage) result = await tiledFullPage(page, settings, options);
       else result = await visibleCapture(page, settings);
@@ -1233,15 +1059,7 @@ async function capturePageNow(page, options, settings) {
       assertStayedOnList("before writing (the page navigated off the list)");
       assertUrlAllowed(page.url(), allow, "before writing");
     }
-    let path;
-    if (options.out || settings.writeDefault) {
-      path = outputTarget(options, result.encoded, result.dim, settings);
-      assertBaselineSafeOutput(path, options.baseline);
-      mkdirSync(dirname(path), { recursive: true });
-      writeFileSync(path, body);
-    }
-    return {
-      ...(path ? { path } : {}),
+    const output = {
       buffer: body,
       width: result.encoded.width,
       height: result.encoded.height,
@@ -1252,10 +1070,16 @@ async function capturePageNow(page, options, settings) {
       url: result.dim.url,
       finalUrl,
       scroller: result.scroller ?? null,
+      panes: result.panes || [],
+      complete: result.complete ?? !result.warnings?.length,
       warnings: result.warnings || [],
       sha256: sha256(body),
       regions,
     };
+    if (options.out || settings.writeDefault) {
+      output.path = writeCapture(outputTarget(options, result.encoded, result.dim, settings), output, options, settings.writeDefault);
+    }
+    return output;
   } finally {
     await cleanup(page, state);
   }

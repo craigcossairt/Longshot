@@ -61,6 +61,7 @@ tr:last-child td { border-bottom: 0; }
   background: #111;
 }
 .dims { display: block; }
+.partial { display: block; color: var(--primary); font-size: 12px; }
 .edited { color: var(--muted); font-size: 12px; }
 .page {
   max-width: 360px;

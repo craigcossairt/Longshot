@@ -13,10 +13,12 @@ async function withCapture(fixture, fn) {
     await fn(ext, page, popup);
   } finally { await ext.context.close(); }
 }
-describe("capture safety and output correctness", { timeout: 180000 }, () => {
+// Each case launches a fresh browser. A slow launch must not use up the time for later cases.
+const perCapture = { timeout: 120000 };
+describe("capture safety and output correctness", () => {
   for (const browserBar of [false, true]) {
     for (const limit of ["percentage", "maxWidth"]) {
-      it(`scales ${browserBar ? "browser" : "URL"} bar text and controls with ${limit}`, async () => {
+      it(`scales ${browserBar ? "browser" : "URL"} bar text and controls with ${limit}`, perCapture, async () => {
         await withCapture("capture-backgrounds.html", async (ext, page, popup) => {
           await setSettings(ext.worker, {
             includeBrowserBar: browserBar, includeUrlBar: !browserBar,
@@ -42,7 +44,7 @@ describe("capture safety and output correctness", { timeout: 180000 }, () => {
     }
   }
   for (const tall of [false, true]) {
-    it(`captures horizontal modal overflow${tall ? " on both axes at 50 percent" : " without vertical overflow"}`, async () => {
+    it(`captures horizontal modal overflow${tall ? " on both axes at 50 percent" : " without vertical overflow"}`, perCapture, async () => {
       await withCapture(`modal-horizontal.html${tall ? "?tall=1" : ""}`, async (ext, page, popup) => {
         const scale = tall ? 0.5 : 1;
         await setSettings(ext.worker, {scalePercent: scale * 100});
@@ -61,7 +63,7 @@ describe("capture safety and output correctness", { timeout: 180000 }, () => {
     });
   }
 
-  it("keeps capturing when an iframe navigates without changing the main document", async () => {
+  it("keeps capturing when an iframe navigates without changing the main document", perCapture, async () => {
     await withCapture("capture-near-footer.html", async (ext, page, popup) => {
       await page.evaluate(() => new Promise((resolve) => {
         const frame = document.createElement("iframe");
@@ -98,7 +100,7 @@ describe("capture safety and output correctness", { timeout: 180000 }, () => {
     });
   });
   for (const change of ["switch", "navigate", "switch-back", "reload"]) {
-    it(`discards a capture if the tab changes during the screenshot (${change})`, async () => {
+    it(`discards a capture if the tab changes during the screenshot (${change})`, perCapture, async () => {
       await withCapture("capture-near-footer.html", async (ext, page, popup) => {
         await ext.worker.evaluate(({ change, url }) => {
           const original = chrome.tabs.captureVisibleTab.bind(chrome.tabs);
@@ -126,7 +128,7 @@ describe("capture safety and output correctness", { timeout: 180000 }, () => {
       });
     });
   }
-  it("does not resume scrolling after an interrupted frame wait", async () => {
+  it("does not resume scrolling after an interrupted frame wait", perCapture, async () => {
     await withCapture("capture-backgrounds.html", async (ext, page, popup) => {
       await page.evaluate(() => scrollTo(0, 250));
       await ext.worker.evaluate(async () => {
@@ -146,7 +148,7 @@ describe("capture safety and output correctness", { timeout: 180000 }, () => {
       assert.equal(await currentCapture(ext.worker), null);
     });
   });
-  it("removes an unfinished region overlay when switching tabs", async () => {
+  it("removes an unfinished region overlay when switching tabs", perCapture, async () => {
     await withCapture("capture-near-footer.html", async (ext, page, popup) => {
       const pending = requestCapture(popup, "region");
       await page.locator("#longshot-region-root").waitFor({state:"attached"});
@@ -158,7 +160,7 @@ describe("capture safety and output correctness", { timeout: 180000 }, () => {
       assert.equal(await currentCapture(ext.worker), null);
     });
   });
-  it("captures past decorative and hidden full-screen elements", async () => {
+  it("captures past decorative and hidden full-screen elements", perCapture, async () => {
     await withCapture("capture-backgrounds.html", async (ext, page, popup) => {
       assert.deepEqual(await requestCapture(popup), {ok: true});
       const record = await currentCapture(ext.worker);
@@ -167,7 +169,7 @@ describe("capture safety and output correctness", { timeout: 180000 }, () => {
       assert.ok(last[2] > 240 && last[0] < 10, `last pixel ${last}`);
     });
   });
-  it("keeps header and full footer when the document exceeds the viewport by one pixel", async () => {
+  it("keeps header and full footer when the document exceeds the viewport by one pixel", perCapture, async () => {
     await withCapture("capture-near-footer.html", async (ext, page, popup) => {
       assert.deepEqual(await requestCapture(popup), {ok: true});
       const record = await currentCapture(ext.worker);
@@ -179,7 +181,7 @@ describe("capture safety and output correctness", { timeout: 180000 }, () => {
       assert.deepEqual(footerBottom, [0,0,210,255]);
     });
   });
-  it("applies 50 percent scaling once to tiled captures", async () => {
+  it("applies 50 percent scaling once to tiled captures", perCapture, async () => {
     await withCapture("capture-backgrounds.html", async (ext, page, popup) => {
       await setSettings(ext.worker, {scalePercent: 50});
       assert.deepEqual(await requestCapture(popup), {ok: true});
@@ -187,7 +189,7 @@ describe("capture safety and output correctness", { timeout: 180000 }, () => {
       assert.deepEqual([record.width,record.height], [400,900]);
     });
   });
-  it("applies 50 percent scaling once to an extended modal including its backdrop", async () => {
+  it("applies 50 percent scaling once to an extended modal including its backdrop", perCapture, async () => {
     await withCapture("modal.html", async (ext, page, popup) => {
       const expected = await page.evaluate(() => innerHeight + document.querySelector("#dialog").scrollHeight - document.querySelector("#dialog").clientHeight);
       await setSettings(ext.worker, {scalePercent: 50});
@@ -196,7 +198,7 @@ describe("capture safety and output correctness", { timeout: 180000 }, () => {
       assert.deepEqual([record.width,record.height], [400,Math.round(expected / 2)]);
     });
   });
-  it("saves the actual JPEG encoding that satisfies the byte budget", async () => {
+  it("saves the actual JPEG encoding that satisfies the byte budget", perCapture, async () => {
     await withCapture("capture-near-footer.html", async (ext, page, popup) => {
       await page.evaluate(() => {
         document.body.innerHTML = '<canvas width="800" height="600"></canvas>';

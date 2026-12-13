@@ -6,6 +6,7 @@
     <link rel="icon" type="image/png" href="icons/icon32.png" />
     <style>
       :root {
+        color-scheme: dark;
         --bg: #0e0e10;
         --fg: #f1f0ec;
         --muted: #8c8b86;
@@ -17,7 +18,7 @@
       * { box-sizing: border-box; }
       body {
         margin: 0;
-        width: 260px;
+        width: 288px;
         background: var(--bg);
         color: var(--fg);
         font: 14px/1.4 Outfit, system-ui, sans-serif;
@@ -28,12 +29,13 @@
         align-items: center;
         justify-content: space-between;
         gap: 8px;
-        padding: 14px 12px 6px 16px;
+        padding: 8px 6px 0 16px;
       }
       .stack { display: grid; gap: 8px; padding: 8px 16px 16px; }
+      .pane-label { font-size: 13px; color: var(--muted); }
       #options {
-        width: 36px;
-        height: 36px;
+        width: 44px;
+        height: 44px;
         padding: 0;
         display: inline-flex;
         align-items: center;
@@ -44,8 +46,8 @@
       }
       #options svg { width: 18px; height: 18px; display: block; }
       #options:hover { color: var(--fg); }
-      button {
-        height: 40px;
+      button, select {
+        height: 44px;
         border: 1px solid var(--border);
         border-radius: 8px;
         background: var(--surface);
@@ -53,14 +55,17 @@
         font: 500 13px/1 Outfit, system-ui, sans-serif;
         cursor: pointer;
       }
+      select { width: 100%; padding: 0 8px; font-weight: 400; }
+      button:focus-visible, select:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
       button.primary { background: var(--primary); color: var(--primary-fg); border-color: var(--primary); }
-      button:disabled { opacity: 0.55; cursor: default; }
-      button.link { background: transparent; border: 0; height: 36px; color: var(--muted); }
-      button, .link {
+      button:disabled, select:disabled { opacity: 0.55; cursor: default; }
+      button {
         transition: transform 160ms ease, opacity 160ms ease, background-color 160ms ease;
       }
-      button:hover:not(:disabled) { transform: translateY(-1px); }
-      button:active:not(:disabled) { transform: scale(0.97); }
+      @media (prefers-reduced-motion: no-preference) {
+        button:hover:not(:disabled) { transform: translateY(-1px); }
+        button:active:not(:disabled) { transform: scale(0.97); }
+      }
       #progressWrap { padding: 0 16px 14px; }
       #progressWrap[hidden] { display: none; }
       .progress {
@@ -91,9 +96,9 @@
       }
       @media (prefers-reduced-motion: reduce) {
         #progressFill::after { animation: none; }
-        button { transition: none; }
+        button, #progressFill { transition: none; }
       }
-      #status { min-height: 16px; margin-top: 8px; font-size: 12px; color: var(--muted); }
+      #status { min-height: 16px; margin-top: 8px; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
     </style>
   </head>
   <body>
@@ -107,15 +112,23 @@
       </button>
     </header>
     <div class="stack">
+      <label class="pane-label" for="paneMode">Panes for this full-page capture</label>
+      <select id="paneMode">
+        <option value="full">Use saved settings</option>
+        <option value="auto">Auto</option>
+        <option value="preserve">Preserve layout</option>
+        <option value="all">Expand all panes</option>
+        <option value="pick">Expand selected pane</option>
+      </select>
       <button class="primary" id="full">Capture full page</button>
       <button id="visible">Visible viewport</button>
       <button id="region">Select an area</button>
     </div>
     <div id="progressWrap" hidden>
-      <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="progressBar">
+      <div class="progress" role="progressbar" aria-label="Capture progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="progressBar">
         <div id="progressFill"></div>
       </div>
-      <div id="status"></div>
+      <div id="status" role="status"></div>
     </div>
     <script type="module" src="popup.js"></script>
   </body>

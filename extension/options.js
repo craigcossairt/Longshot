@@ -1,5 +1,8 @@
 import { DEFAULTS as LONGSHOT_DEFAULTS } from "./core/defaults.js";
 import { longshotClearDirHandle, longshotSetDirHandle } from "./folder.js";
+import { installHostCapture } from "./host-capture.js";
+
+installHostCapture();
 
 const keys = [
   "format",
@@ -29,6 +32,7 @@ const qualityVal = document.getElementById("qualityVal");
 const scaleVal = document.getElementById("scaleVal");
 const folderHint = document.getElementById("folderHint");
 const downloadInput = document.getElementById("downloadDirectory");
+const pending = new Set();
 let saveTimer = 0;
 let folderLabel = "";
 
@@ -107,20 +111,19 @@ function syncScale() {
   setHint("maxFileHint", maxFileHint(Number(document.getElementById("maxFileMB").value)));
 }
 
-function syncLinkedSelect(toggleId, selectId, rowId) {
+function syncLinkedControl(toggleId, controlId, rowId) {
   const on = document.getElementById(toggleId).checked;
-  const select = document.getElementById(selectId);
-  const row = document.getElementById(rowId);
-  if (select) select.disabled = !on;
-  if (row) row.classList.toggle("is-disabled", !on);
+  document.getElementById(controlId).disabled = !on;
+  document.getElementById(rowId).classList.toggle("is-disabled", !on);
 }
 
-function syncOneClick() {
-  syncLinkedSelect("oneClickCapture", "oneClickMode", "oneClickModeRow");
-}
-
-function syncSkipEditor() {
-  syncLinkedSelect("skipEditor", "skipEditorAction", "skipEditorActionRow");
+function syncControls() {
+  syncQuality();
+  syncScale();
+  syncFolderHint();
+  syncLinkedControl("captureOverflow", "paneInPlace", "paneInPlaceRow");
+  syncLinkedControl("oneClickCapture", "oneClickMode", "oneClickModeRow");
+  syncLinkedControl("skipEditor", "skipEditorAction", "skipEditorActionRow");
 }
 
 function syncFolderHint() {
@@ -139,24 +142,26 @@ function syncFolderHint() {
 
 function readPatch() {
   const patch = {};
-  for (const key of keys) {
+  for (const key of pending) {
     const el = document.getElementById(key);
-    if (!el) continue;
     if (el.type === "checkbox") patch[key] = el.checked;
     else if (key === "quality") patch.quality = Number(el.value) / 100;
     else if (el.type === "number" || el.type === "range") patch[key] = Number(el.value);
     else patch[key] = el.value;
   }
-  patch.downloadFolderLabel = folderLabel;
-  if (isAbsolutePath(patch.downloadDirectory) && !folderLabel) {
-    patch.downloadDirectory = LONGSHOT_DEFAULTS.downloadDirectory;
+  if (pending.has("downloadDirectory")) {
+    patch.downloadFolderLabel = folderLabel;
+    if (isAbsolutePath(patch.downloadDirectory) && !folderLabel) {
+      patch.downloadDirectory = LONGSHOT_DEFAULTS.downloadDirectory;
+    }
   }
   return patch;
 }
 
 function applyData(data) {
-  folderLabel = data.downloadFolderLabel || "";
+  if ("downloadFolderLabel" in data) folderLabel = data.downloadFolderLabel || "";
   for (const key of keys) {
+    if (!(key in data)) continue;
     const el = document.getElementById(key);
     if (!el) continue;
     if (el.type === "checkbox") el.checked = Boolean(data[key]);
@@ -164,30 +169,30 @@ function applyData(data) {
     else el.value = data[key];
   }
   if (folderLabel) downloadInput.value = folderLabel;
-  syncQuality();
-  syncScale();
-  syncFolderHint();
-  syncOneClick();
-  syncSkipEditor();
+  syncControls();
 }
 
-async function persist() {
+async function savePending() {
+  clearTimeout(saveTimer);
+  if (!pending.size) return;
+  // Only write edited fields. Another Settings tab may have saved a different preference.
   const patch = readPatch();
-  await chrome.storage.sync.set(patch);
-  setStatus("Saved");
+  pending.clear();
+  try {
+    await chrome.storage.sync.set(patch);
+    if (!pending.size) setStatus("Saved");
+  } catch {
+    setStatus("Could not save");
+  }
 }
 
-function queueSave() {
-  syncQuality();
-  syncScale();
-  syncFolderHint();
-  syncOneClick();
-  syncSkipEditor();
+function queueSave(el, immediate = false) {
+  pending.add(el.id);
+  syncControls();
   setStatus("Saving…");
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => {
-    persist().catch(() => setStatus("Could not save"));
-  }, 180);
+  if (immediate) return savePending();
+  saveTimer = setTimeout(savePending, 180);
 }
 
 async function load() {
@@ -195,9 +200,15 @@ async function load() {
   applyData({ ...LONGSHOT_DEFAULTS, ...data });
 }
 
-document.querySelectorAll("input, select").forEach((el) => {
-  el.addEventListener("change", queueSave);
-  el.addEventListener("input", queueSave);
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== "sync") return;
+  const patch = {};
+  for (const [key, change] of Object.entries(changes)) {
+    if (!(key in LONGSHOT_DEFAULTS) || pending.has(key)) continue;
+    if (key === "downloadFolderLabel" && pending.has("downloadDirectory")) continue;
+    patch[key] = change.newValue ?? LONGSHOT_DEFAULTS[key];
+  }
+  applyData(patch);
 });
 
 document.getElementById("browseFolder").addEventListener("click", async () => {
@@ -215,8 +226,7 @@ document.getElementById("browseFolder").addEventListener("click", async () => {
     await longshotSetDirHandle(handle);
     folderLabel = handle.name;
     downloadInput.value = handle.name;
-    await persist();
-    syncFolderHint();
+    await queueSave(downloadInput, true);
   } catch (error) {
     if (error?.name === "AbortError") return;
     setStatus("Could not open that folder");
@@ -226,12 +236,25 @@ document.getElementById("browseFolder").addEventListener("click", async () => {
 downloadInput.addEventListener("input", async () => {
   if (folderLabel && downloadInput.value !== folderLabel) {
     folderLabel = "";
-    await longshotClearDirHandle();
     if (!downloadInput.value) downloadInput.value = LONGSHOT_DEFAULTS.downloadDirectory;
+    await longshotClearDirHandle();
   }
 });
 
+for (const key of keys) {
+  const el = document.getElementById(key);
+  if (el.type === "checkbox" || el.tagName === "SELECT") {
+    el.addEventListener("change", () => queueSave(el, true));
+  } else {
+    el.addEventListener("input", () => queueSave(el));
+    el.addEventListener("change", savePending);
+  }
+}
+window.addEventListener("pagehide", savePending);
+
 document.getElementById("reset").addEventListener("click", async () => {
+  clearTimeout(saveTimer);
+  pending.clear();
   await longshotClearDirHandle();
   folderLabel = "";
   await chrome.storage.sync.set(LONGSHOT_DEFAULTS);

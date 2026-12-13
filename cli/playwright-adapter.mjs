@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { chromium } from "playwright";
 import { EXIT } from "./args.mjs";
-import { assertUrlAllowed, normalizeAllowHosts } from "./host-guard.mjs";
+import { assertUrlAllowed, checkUrlAllowed, normalizeAllowHosts } from "./host-guard.mjs";
 import { capturePage, captureError, settingsFromOptions } from "./page-capture.mjs";
 
 function progress(message) {
@@ -79,33 +79,51 @@ async function openPage(browser, options, storageState) {
     }
   }
   // Over --cdp, open a fresh tab rather than navigating one the user already has open.
-  const page = await context.newPage();
+  let page;
   try {
+    page = await context.newPage();
     if (options.cdp) {
       await page.setViewportSize({ width: options.viewport.width, height: options.viewport.height });
     }
     return page;
   } catch (error) {
-    await page.close().catch(() => {});
+    if (options.cdp) await page?.close().catch(() => {});
+    else await context.close().catch(() => {});
     throw error;
   }
 }
 
-export async function capture(options) {
+// Launch once per command. A fresh context for each job prevents one site's
+// local changes from altering subsequent captures. Existing CDP sessions keep
+// their context and we only close the tab created for that particular job.
+export async function withCaptureSession(options, run) {
   if (options.storageState != null && options.cdp) {
     throw captureError("--storage-state cannot be combined with --cdp", EXIT.ARGS);
   }
-  // Refuse before a browser starts or any request is made.
-  assertUrlAllowed(options.url, normalizeAllowHosts(options.allowHosts), "before navigation");
+  // A completely refused batch needs no browser. Keep individual failures
+  // in its manifest and still let other URLs in a mixed batch run.
+  const allow = normalizeAllowHosts(options.allowHosts);
+  if (!options.batch) assertUrlAllowed(options.url, allow, "before navigation");
+  if (options.batch && !options.urls.some((url) => checkUrlAllowed(url, allow).ok)) {
+    return run(async (job) => assertUrlAllowed(job.url, allow, "before navigation"));
+  }
   const storageState = options.storageState != null ? readStorageState(options.storageState) : null;
-  const settings = { ...settingsFromOptions(options), log: progress, writeDefault: true };
-  return withBrowser(options, async (browser) => {
-    const page = await openPage(browser, options, storageState);
+  return withBrowser(options, (browser) => run(async (job) => {
+    assertUrlAllowed(job.url, allow, "before navigation");
+    const settings = { ...settingsFromOptions(job), log: progress, writeDefault: true };
+    const page = await openPage(browser, job, storageState);
     try {
-      const { buffer, ...result } = await capturePage(page, options, settings);
-      return result;
+      return await capturePage(page, job, settings);
     } finally {
       if (options.cdp) await page.close().catch(() => {});
+      else await page.context().close().catch(() => {});
     }
+  }, browser));
+}
+
+export async function capture(options) {
+  return withCaptureSession(options, async (captureOne) => {
+    const { buffer, ...result } = await captureOne(options);
+    return result;
   });
 }

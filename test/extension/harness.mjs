@@ -75,7 +75,23 @@ export async function setSettings(worker, settings) {
 }
 
 export async function currentCapture(worker) {
-  return worker.evaluate(async () => (await chrome.storage.local.get("longshotCurrent")).longshotCurrent || null);
+  // Service workers cannot dynamically import history.js. Follow the same
+  // id-only shortcut the editor uses and return the actual stored revision.
+  return worker.evaluate(async () => {
+    const { longshotCurrent } = await chrome.storage.local.get("longshotCurrent");
+    if (!longshotCurrent?.id) return null;
+    return new Promise((resolve, reject) => {
+      const open = indexedDB.open("longshot-history");
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const db = open.result;
+        const request = db.transaction("captures").objectStore("captures").get(longshotCurrent.id);
+        request.onsuccess = () => resolve(request.result || null);
+        request.onerror = () => reject(request.error);
+        db.close();
+      };
+    });
+  });
 }
 
 // Pixel samples from the middle column of a data URL image, decoded in a page.

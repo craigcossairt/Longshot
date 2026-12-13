@@ -83,6 +83,41 @@ export async function longshotHistoryGet(id) {
   });
 }
 
+function hasCapture(id) {
+  return transaction("readonly", (captures, _deleted, done) => {
+    captures.getKey(id).onsuccess = (e) => done(e.target.result !== undefined);
+  });
+}
+
+// Files can delete a capture while the worker is setting its shortcut. Serialize
+// the shortcut updates across extension contexts and check that the row survived.
+const CURRENT_LOCK = "longshot-current";
+
+export function longshotSetCurrent(id) {
+  return navigator.locks.request(CURRENT_LOCK, async () => {
+    if (await hasCapture(id)) await chrome.storage.local.set({ longshotCurrent: { id } });
+  });
+}
+
+export function longshotMigrateCurrent(removed = []) {
+  return navigator.locks.request(CURRENT_LOCK, async () => {
+    const { longshotCurrent: current } = await chrome.storage.local.get("longshotCurrent");
+    if (current == null) return;
+    const { id } = current;
+    if (typeof id !== "string" || !id || removed.includes(id)) {
+      return chrome.storage.local.remove("longshotCurrent");
+    }
+    // Startup also repairs a dangling id if the browser stopped between the
+    // IndexedDB commit and shortcut cleanup. Skip this read for unrelated deletes.
+    const legacy = Object.keys(current).length > 1;
+    if (removed.length && !legacy) return;
+    // Older installs kept a second full image here, even after deletion. Drop
+    // those bytes before checking IndexedDB, which may be blocked by an old tab.
+    if (legacy) await chrome.storage.local.set({ longshotCurrent: { id } });
+    if (!(await hasCapture(id))) await chrome.storage.local.remove("longshotCurrent");
+  });
+}
+
 export async function longshotHistoryList() {
   return transaction("readonly", (captures, _deleted, done) => {
     const items = [];
@@ -122,7 +157,8 @@ async function makeThumb(dataUrl) {
 async function writeRecord(record, updateOnly) {
   const item = { ...record, id: record.id || crypto.randomUUID(),
     thumbUrl: await makeThumb(record.dataUrl), byteSize: longshotByteSize(record.dataUrl) };
-  return transaction("readwrite", (captures, deleted, done, fail) => {
+  const evicted = [];
+  await transaction("readwrite", (captures, deleted, _done, fail) => {
     deleted.get(item.id).onsuccess = (tombstone) => {
       if (tombstone.target.result) return fail(new Error("This capture was deleted. Your open copy has not been saved."));
       captures.get(item.id).onsuccess = (event) => {
@@ -145,15 +181,17 @@ async function writeRecord(record, updateOnly) {
           const cursor = e.target.result;
           if (!cursor) return;
           if (++count > LONGSHOT_HISTORY_MAX) {
+            evicted.push(cursor.primaryKey);
             deleted.put(true, cursor.primaryKey);
             cursor.delete();
           }
           cursor.continue();
         };
-        done(item);
       };
     };
   });
+  if (evicted.length) await longshotMigrateCurrent(evicted);
+  return item;
 }
 
 export function longshotPushHistory(record) { return writeRecord(record, false); }
@@ -185,4 +223,5 @@ export async function longshotHistoryDelete(ids) {
       deleted.put(true, id);
     }
   });
+  await longshotMigrateCurrent(ids);
 }

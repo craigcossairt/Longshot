@@ -2,8 +2,11 @@
 
 Longshot is built to keep captures local.
 
-- Screenshots, annotations, and history are stored in the browser (IndexedDB /
-  `chrome.storage`). They are not uploaded to a Longshot server.
+- Screenshots, annotations, and history are stored in the browser's IndexedDB.
+  The shortcut to the latest capture in `chrome.storage.local` holds its ID.
+  Longshot removes duplicate image data left by older versions on startup.
+  Deleting a capture from Files removes its local record. Copies you have
+  downloaded, exported, or placed on the clipboard are separate.
 - Capture uses the tab you clicked. The extension does not read other sites in
   the background.
 - The extension asks for access to all sites (`<all_urls>`) and tabs so it can

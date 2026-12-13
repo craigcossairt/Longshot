@@ -1,3 +1,7 @@
+import { fitFileSize } from "./core/fit.js";
+import { mimeFor } from "./core/formats.js";
+import { jpegToPdfBlob } from "./core/pdf.js";
+
 function arrowPts(x1, y1, x2, y2, width) {
   const dx = x2 - x1;
   const dy = y2 - y1;
@@ -135,16 +139,65 @@ export async function renderDocument(doc, { baseImage = null } = {}) {
   return canvas;
 }
 
-export async function documentBlob(doc, type = "image/png", quality = 0.92, images) {
-  const canvas = await renderDocument(doc, images);
+function encodeCanvas(canvas, type, quality) {
   return new Promise((resolve, reject) => canvas.toBlob((blob) => {
     if (blob) resolve(blob);
     else reject(new Error("This capture is too large to export. Crop it and try again."));
-  }, type, quality)).finally(() => {
+  }, type, quality));
+}
+
+export async function documentBlob(doc, type = "image/png", quality = 0.92, images) {
+  const canvas = await renderDocument(doc, images);
+  try {
+    return await encodeCanvas(canvas, type, quality);
+  } finally {
     // Release the full-size backing store promptly after encoding tall captures.
     canvas.width = 0;
     canvas.height = 0;
-  });
+  }
+}
+
+// Fit only the flattened copy. The editable base and annotation coordinates
+// must stay at their original resolution, even when the exported file shrinks.
+export async function documentFile(doc, record, { baseImage, pdf = false } = {}) {
+  const { quality = 0.92, maxFileMB = 0 } = record.exportSettings || {};
+  const format = pdf ? "jpeg" : record.format || "png";
+  if (!pdf && !doc.annotations.length && doc.baseDataUrl === record.dataUrl &&
+      doc.width === record.width && doc.height === record.height) {
+    // Re-encoding an untouched JPEG would lose quality and could exceed its budget.
+    const blob = await (await fetch(record.dataUrl)).blob();
+    if (blob.type === mimeFor(format) && (!maxFileMB || blob.size <= maxFileMB * 1024 * 1024)) {
+      return { blob, format, width: doc.width, height: doc.height };
+    }
+  }
+  let active = await renderDocument(doc, { baseImage });
+  try {
+    const { encoded, canvas, fits } = await fitFileSize(active, { format, quality, maxFileMB }, {
+      createCanvas(width, height) {
+        const next = document.createElement("canvas");
+        next.width = width;
+        next.height = height;
+        return next;
+      },
+      async encode(next, options) {
+        // fitFileSize has finished drawing the previous size into this one.
+        if (active !== next) {
+          active.width = active.height = 0;
+          active = next;
+        }
+        const image = await encodeCanvas(next, options.type, options.quality);
+        if (!pdf) return image;
+        if (image.type !== "image/jpeg") throw new Error("Could not prepare the image for PDF export.");
+        // Count the PDF container and title in the file size budget.
+        return jpegToPdfBlob(new Uint8Array(await image.arrayBuffer()), next.width, next.height, record.title);
+      },
+    });
+    if (!fits) throw new Error("The file exceeds this capture’s size limit. Crop the image and try again.");
+    // Chromium falls back to PNG when the requested encoder is unavailable.
+    return { blob: encoded, format: encoded.type === "image/png" ? "png" : format, width: canvas.width, height: canvas.height };
+  } finally {
+    active.width = active.height = 0;
+  }
 }
 
 export function blobDataUrl(blob) {

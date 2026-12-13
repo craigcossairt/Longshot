@@ -40,6 +40,13 @@ try {
   assert.ok(output.height >= 900);
   assert.ok(output.bytes > 0);
   assert.equal(output.scroller?.kind, "document");
+  const dashboard = pathToFileURL(join(root, "test", "fixtures", "dashboard.html")).href;
+  const panels = JSON.parse(run([entry, "--url", dashboard, "--channel", "chromium", "--full-page",
+    "--viewport", "800x600", "--panes", "all", "--require-complete", "--out", join(temp, "dashboard.png")]));
+  assert.equal(panels.complete, true);
+  assert.deepEqual([panels.width, panels.height], [800, 1350]);
+  assert.deepEqual(panels.panes.map((pane) => pane.capturedHeight), [720, 990, 560, 640]);
+  assert.deepEqual(JSON.parse(readFileSync(panels.verdict, "utf8")).panes, panels.panes);
   // The public API, imported by package name through the exports map, on a
   // page the calling script launched itself.
   const apiCheck = join(temp, "api-check.mjs");
@@ -59,7 +66,7 @@ try {
     }
   `);
   assert.equal(JSON.parse(run([apiCheck])).ok, true);
-  console.log("Published tarball installs and captures successfully (command and API).");
+  console.log("Local tarball installs and captures successfully (command, dashboard and API).");
 } finally {
   rmSync(temp, { recursive: true, force: true });
 }

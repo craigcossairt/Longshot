@@ -5,6 +5,10 @@ export async function cropVisible(dataUrl, rect, dpr, { decode, createCanvas }) 
   const w = Math.max(1, Math.min(bmp.width - x, Math.round(rect.w * dpr)));
   const h = Math.max(1, Math.min(bmp.height - y, Math.round(rect.h * dpr)));
   const canvas = createCanvas(w, h);
-  canvas.getContext("2d").drawImage(bmp, x, y, w, h, 0, 0, w, h);
+  try {
+    canvas.getContext("2d").drawImage(bmp, x, y, w, h, 0, 0, w, h);
+  } finally {
+    bmp.close?.();
+  }
   return canvas;
 }

@@ -59,7 +59,11 @@ describe("CLI output safety", { timeout: 180000 }, () => {
       const fitted = join(tmp, `fitted.${format}`);
       const second = await run([...args(fitted), "--url", noise, "--format", format, "--max-bytes", String(first.result.bytes + 1024)]);
       assert.equal(second.code, 0, second.result.error);
-      assert.deepEqual(readFileSync(fitted), readFileSync(original));
+      // The preceding JPEGs have already reserved both verdict basenames.
+      const suffix = format === "webp" ? " (1)" : "";
+      assert.equal(first.result.path, join(tmp, `original${suffix}.${format}`));
+      assert.equal(second.result.path, join(tmp, `fitted${suffix}.${format}`));
+      assert.deepEqual(readFileSync(second.result.path), readFileSync(first.result.path));
     });
   }
   it("fits a PDF when its wrapper makes the original JPEG exceed the budget", async () => {

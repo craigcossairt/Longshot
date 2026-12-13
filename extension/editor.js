@@ -1,9 +1,8 @@
-import { jpegToPdfBlob } from "./core/pdf.js";
 import { exportCapture } from "./export.js";
 import { sendLongshotFeedback } from "./feedback.js";
 import { installHostCapture } from "./host-capture.js";
 import { longshotHistoryGet, longshotHistoryUpdate } from "./history.js";
-import { drawAnnotation, documentBlob, blobDataUrl, highlightWidth } from "./editor-document.js";
+import { drawAnnotation, documentBlob, documentFile, blobDataUrl, highlightWidth } from "./editor-document.js";
 import {
   ZOOM_MAX,
   ZOOM_MIN,
@@ -96,6 +95,13 @@ function status(text, error = false, canRetry) {
   if (canRetry !== undefined) retrySave.hidden = !canRetry;
 }
 
+function showRecordSize() {
+  const source = record.document;
+  const resized = source && (source.width !== record.width || source.height !== record.height);
+  document.getElementById("meta").textContent = `${record.width} × ${record.height} · ${String(record.format).toUpperCase()}` +
+    (resized ? ` · Editing at ${source.width} × ${source.height}` : "");
+}
+
 function scheduleSave() {
   if (!ready) return;
   if (documentVersion === observedVersion) return;
@@ -115,11 +121,10 @@ async function flushSave() {
       const doc = currentDocument();
       const version = documentVersion;
       status("Saving...", false, false);
-      const blob = await documentBlob(doc, mimeFor(record.format), 0.92, { baseImage: image });
-      const format = blob.type === "image/jpeg" ? "jpeg" : blob.type === "image/webp" ? "webp" : blob.type === "image/avif" ? "avif" : "png";
+      const { blob, format, width, height } = await documentFile(doc, record, { baseImage: image });
       const dataUrl = await blobDataUrl(blob);
-      record = await longshotHistoryUpdate({ ...record, document: doc, dataUrl, format,
-        width: doc.width, height: doc.height, edited: true });
+      record = await longshotHistoryUpdate({ ...record, document: doc, dataUrl, format, width, height, edited: true });
+      showRecordSize();
       savedVersion = version;
     }
     status("Saved on this device", false, false);
@@ -549,7 +554,6 @@ function drawSelection(a) {
 
 function render() {
   if (!image.naturalWidth) return;
-  document.getElementById("meta").textContent = `${canvas.width} \u00d7 ${canvas.height} \u00b7 ${String(record?.format || "png").toUpperCase()}`;
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   ctx.drawImage(image, 0, 0);
   for (const a of anns) drawAnn(a);
@@ -904,46 +908,28 @@ window.addEventListener("keydown", (e) => {
   }
 });
 
-async function toBlob(type, quality) {
+async function runExport(action) {
   await imageTransition;
+  if (!ready || loadingImage || drawing || drag) throw new Error("Finish the current edit before exporting.");
   closeTextEditor(true);
-  return documentBlob(currentDocument(), type, quality, { baseImage: image });
+  const doc = currentDocument();
+  if (action === "copy") {
+    const blob = await documentBlob(doc, "image/png", undefined, { baseImage: image });
+    return navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+  }
+  const pdf = action === "pdf";
+  const snapshot = record;
+  const { blob, format, width, height } = await documentFile(doc, snapshot, { baseImage: image, pdf });
+  await exportCapture(blob, { ...snapshot, format, width, height, createdAt: snapshot.createdAt || Date.now() },
+    pdf ? "pdf" : "image");
 }
 
-function mimeFor(format) {
-  if (format === "jpeg") return "image/jpeg";
-  if (format === "webp") return "image/webp";
-  if (format === "avif") return "image/avif";
-  return "image/png";
-}
-
-addExportAction("copy", async () => {
-  const blob = await toBlob("image/png");
-  await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
-});
-addExportAction("download", async () => {
-  let format = record?.format || "png";
-  const blob = await toBlob(mimeFor(format), 0.92);
-  // toBlob falls back to PNG for types it cannot encode; name the file to match.
-  if (blob.type !== mimeFor(format)) format = "png";
-  await runExport(blob, format, "image");
-});
-addExportAction("pdf", async () => {
-  const blob = await toBlob("image/jpeg", 0.92);
-  const buf = await blob.arrayBuffer();
-  const pdf = jpegToPdfBlob(new Uint8Array(buf), canvas.width, canvas.height, record?.title || "Capture");
-  await runExport(pdf, "jpeg", "pdf");
-});
-
-function addExportAction(id, action) {
-  document.getElementById(id).addEventListener("click", () => {
-    void action().catch((error) => status("Could not export: " + (error?.message || error), true));
+const exportButtons = ["copy", "download", "pdf"].map((id) => document.getElementById(id));
+for (const button of exportButtons) {
+  button.disabled = true;
+  button.addEventListener("click", () => {
+    void runExport(button.id).catch((error) => status("Could not export: " + (error?.message || error), true));
   });
-}
-
-async function runExport(blob, format, kind) {
-  await exportCapture(blob,
-    { ...(record || {}), format, width: canvas.width, height: canvas.height, createdAt: record?.createdAt || Date.now() }, kind);
 }
 document.getElementById("settings").addEventListener("click", () => {
   void navigateTo(chrome.runtime.getURL("options.html"));
@@ -961,7 +947,19 @@ function loadRecord(next) {
   ready = false;
   record = next;
   document.getElementById("title").textContent = record.title;
-  document.getElementById("meta").textContent = `${record.width} × ${record.height} · ${String(record.format).toUpperCase()}`;
+  showRecordSize();
+  const warnings = document.getElementById("captureWarnings");
+  const list = warnings.querySelector("ul");
+  const messages = record.warnings?.length ? record.warnings :
+    record.complete === false ? ["Some requested content is missing."] : [];
+  warnings.querySelector("strong").textContent = record.complete === false ? "Partial capture" : "Capture notes";
+  list.replaceChildren();
+  for (const message of messages) {
+    const note = document.createElement("li");
+    note.textContent = message;
+    list.append(note);
+  }
+  warnings.hidden = !messages.length;
   image = new Image();
   image.onload = () => {
     canvas.width = image.naturalWidth;
@@ -975,6 +973,7 @@ function loadRecord(next) {
     document.getElementById("applyCrop").hidden = true;
     documentVersion = savedVersion = observedVersion = 0;
     ready = true;
+    exportButtons.forEach((button) => { button.disabled = false; });
     status("Saved on this device", false, false);
     render();
     zoomToFit();

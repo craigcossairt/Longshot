@@ -3,19 +3,19 @@ import {
   OVERFLOW_POLICY,
   bindOverflowCapture,
   cropVisible,
-  compositeModal,
-  compositeShell,
+  captureLayout,
+  fitLayout,
+  paintLayout,
   filename,
   fitFileSize,
   fitLimits,
   installHideSession,
   limitScale,
   mimeFor,
-  runTiledCapture,
   stitch,
 } from "./core/index.js";
 import { getSettings, saveExport } from "./export.js";
-import { longshotPushHistory } from "./history.js";
+import { longshotMigrateCurrent, longshotPushHistory, longshotSetCurrent } from "./history.js";
 
 function isBrowserUiPage(url) {
   return /^(chrome|brave|edge|about|view-source):/i.test(url || "");
@@ -46,17 +46,6 @@ function sendToTab(tabId, msg, ownPage) {
   });
 }
 
-function stackVertical(top, bottom, scale = 1) {
-  const tw = Math.max(1, Math.round(top.width * scale));
-  const th = Math.max(1, Math.round(top.height * scale));
-  const canvas = createCanvas(Math.max(tw, bottom.width), th + bottom.height);
-  const ctx = canvas.getContext("2d");
-  ctx.imageSmoothingEnabled = true;
-  ctx.drawImage(top, 0, 0, tw, th);
-  ctx.drawImage(bottom, 0, th);
-  return canvas;
-}
-
 function createCanvas(width, height) {
   return new OffscreenCanvas(width, height);
 }
@@ -85,6 +74,8 @@ function startCapture(mode, sendResponse) {
     return Promise.resolve();
   }
   captureInFlight = true;
+  void chrome.action.setBadgeText({ text: "" });
+  void chrome.action.setTitle({ title: "Capture this page" });
   return captureActive(mode || "full", { popup: Boolean(sendResponse) })
     .then((result) => {
       try {
@@ -108,6 +99,7 @@ function startCapture(mode, sendResponse) {
     });
 }
 
+void longshotMigrateCurrent().catch(() => console.warn("Could not clean up the previous capture reference."));
 void applyActionPopup();
 chrome.runtime.onInstalled.addListener(() => void applyActionPopup());
 chrome.runtime.onStartup.addListener(() => void applyActionPopup());
@@ -119,14 +111,10 @@ chrome.storage.onChanged.addListener((changes, area) => {
 chrome.action.onClicked.addListener(async () => {
   const settings = await getSettings();
   if (!settings.oneClickCapture) return;
-  void chrome.action.setBadgeText({ text: "" });
-  void chrome.action.setTitle({ title: "Capture this page" });
   await startCapture(settings.oneClickMode || "full");
 });
 chrome.commands.onCommand.addListener((command) => {
   if (command === "capture-full-page") {
-    void chrome.action.setBadgeText({ text: "" });
-    void chrome.action.setTitle({ title: "Capture this page" });
     void startCapture("full");
   }
 });
@@ -155,20 +143,38 @@ async function copyPngViaTab(tabId, dataUrl) {
   }
 }
 
-function flashBadge(text) {
+function showSkipResult(record) {
+  if (record.complete === false) {
+    void chrome.action.setBadgeText({ text: "!" });
+    void chrome.action.setTitle({ title: "Partial capture. " + (record.warnings?.[0] || "See Files for details.") });
+    return;
+  }
   void chrome.action.setBadgeBackgroundColor({ color: "#d2d6d0" });
-  void chrome.action.setBadgeText({ text });
-  setTimeout(() => chrome.action.setBadgeText({ text: "" }), 1800);
+  void chrome.action.setBadgeText({ text: "ok" });
+  setTimeout(async () => {
+    if (await chrome.action.getBadgeText({}) === "ok") await chrome.action.setBadgeText({ text: "" });
+  }, 1800);
 }
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.longshotTargetTabId != null) return;
+  if (msg.type === "LONGSHOT_PREPARE_HIDE" && sender.tab?.id != null) {
+    installHideInTab(sender.tab.id).then(() => sendResponse(true), () => sendResponse(false));
+    return true;
+  }
   if (msg.type === "LONGSHOT_CAPTURE") {
-    void chrome.action.setBadgeText({ text: "" });
     startCapture(msg.mode || "full", sendResponse);
     return true;
   }
 });
+
+function installHideInTab(tabId) {
+  return chrome.scripting.executeScript({
+    target: { tabId },
+    func: installHideSession,
+    args: [HIDE_POLICY],
+  });
+}
 
 async function ensureContent(tabId) {
   try {
@@ -176,11 +182,7 @@ async function ensureContent(tabId) {
   } catch {
     await chrome.scripting.executeScript({ target: { tabId }, files: ["content.js"] });
   }
-  await chrome.scripting.executeScript({
-    target: { tabId },
-    func: installHideSession,
-    args: [HIDE_POLICY],
-  });
+  await installHideInTab(tabId);
   await chrome.scripting.executeScript({
     target: { tabId },
     func: bindOverflowCapture,
@@ -314,28 +316,35 @@ async function finishCapture(canvas, dim, settings, { tab, popup, guard, already
     width: canvas.width,
     height: canvas.height,
     format: settings.format,
+    exportSettings: { quality: settings.quality, maxFileMB: settings.maxFileMB },
+    complete: dim.complete ?? true,
+    warnings: dim.warnings || [],
+    panes: dim.panes || [],
     createdAt: Date.now(),
     byteSize: blob.size,
   };
   record = await longshotPushHistory(record);
-  await chrome.storage.local.set({ longshotCurrent: record });
+  await longshotSetCurrent(record.id);
   if (settings.autoDownload || (settings.skipEditor && settings.skipEditorAction === "download")) {
     await saveExport(blob, filename(record, settings), settings);
   }
   if (settings.skipEditor) {
     if (settings.skipEditorAction === "download") {
-      flashBadge("ok");
+      showSkipResult(record);
       return {};
     }
     const png = mime === "image/png" ? blob : await canvas.convertToBlob({ type: "image/png" });
     if (tab && canInjectIntoTab(tab.url) && (await copyPngViaTab(tab.id, await blobToDataUrl(png)))) {
-      flashBadge("ok");
+      showSkipResult(record);
       return {};
     }
     // The popup has focus while it waits, so it can copy from history instead.
-    if (popup) return { copyId: record.id };
+    if (popup) {
+      if (record.complete === false) showSkipResult(record);
+      return { copyId: record.id };
+    }
   }
-  await chrome.tabs.create({ url: chrome.runtime.getURL("editor.html") });
+  await chrome.tabs.create({ url: chrome.runtime.getURL(`editor.html?id=${encodeURIComponent(record.id)}`) });
   return {};
 }
 
@@ -359,9 +368,19 @@ async function captureVisibleOnly(tab, settings, popup, guard) {
   report("Capturing", { index: 1, total: 1, phase: "capture" });
   const dataUrl = await captureVisibleTabPaced(tab, guard);
   const bmp = await decode(dataUrl);
-  const canvas = createCanvas(bmp.width, bmp.height);
-  canvas.getContext("2d").drawImage(bmp, 0, 0);
-  return finishCapture(canvas, { title: tab.title || "Page", url: tab.url || "" }, settings, { tab, popup, guard });
+  const dim = { title: tab.title || "Page", url: tab.url || "" };
+  const bar = chromeHeight(settings);
+  const scale = limitScale(bmp.width, bmp.height + bar, settings, (s) => ({
+    width: Math.max(1, Math.round(bmp.width * s)),
+    height: Math.max(1, Math.round(bmp.height * s)) + Math.round(bar * s),
+  }));
+  const canvas = createCanvas(Math.max(1, Math.round(bmp.width * scale)), Math.max(1, Math.round(bmp.height * scale)));
+  try {
+    canvas.getContext("2d").drawImage(bmp, 0, 0, canvas.width, canvas.height);
+  } finally {
+    bmp.close();
+  }
+  return finishCapture(compositeChrome(canvas, dim, settings, scale), dim, settings, { tab, popup, guard, alreadyScaled: true });
 }
 
 async function captureActive(mode, { popup = false } = {}) {
@@ -392,142 +411,68 @@ async function captureTab(mode, tab, popup, guard) {
     if (ownPage) throw new Error("Area select is not available on this page.");
     return captureRegion(tab, settings, guard);
   }
-  if (ownPage && mode === "visible") {
+  if (mode === "visible") {
     return captureVisibleOnly(tab, settings, popup, guard);
   }
   if (ownPage) {
     try {
-      await sendToTab(tab.id, { type: "LONGSHOT_PING" }, true);
+      const pong = await guard.wait(sendToTab(tab.id, { type: "LONGSHOT_PING" }, true));
+      if (!pong?.ok) throw new Error("No response");
     } catch {
-      return captureVisibleOnly(tab, settings, popup, guard);
+      throw new Error("This Longshot tab needs to be refreshed before a full capture. Reload it or choose Visible viewport.");
     }
   } else {
     await guard.wait(ensureContent(tab.id));
   }
-  // Measuring injects capture CSS and may resize iframes. runTiledCapture undoes that
-  // in its finally; if anything fails before it starts, undo it here.
-  let resetSent = false;
+  const defaults = !settings.captureOverflow ? "preserve" : settings.paneInPlace ? "all" : "auto";
+  const paneMode = mode === "pick" ? "selected" : ["preserve", "all", "auto"].includes(mode) ? mode : defaults;
+  const send = (type, args) => guard.wait(sendToTab(tab.id, { type, ...args }, ownPage));
   let dim;
   let result;
-  let shellCanvas = null;
-  let baseCanvas = null;
-  let modal = null;
-  // A pane lengthened in place, and whichever of it or a modal is placed back
-  // into the viewport shot.
-  let inPlace = false;
-  let placed = null;
-  let dpr = 1;
   try {
-    dim = await guard.wait(sendToTab(
-      tab.id,
-      {
-        type: "LONGSHOT_MEASURE",
-        expandFrames: Boolean(!ownPage && settings.captureIframes),
-        findOverflow: Boolean(settings.captureOverflow && mode === "full"),
-        paneInPlace: Boolean(settings.paneInPlace),
-      },
-      ownPage,
-    ));
-    const overflow = mode === "full" && dim?.overflow;
-    modal = overflow?.kind === "modal" ? overflow : null;
-    if (modal?.fits) return await captureVisibleOnly(tab, settings, popup, guard);
-    // Lengthen a pane in place: keep the whole page around it, as for a modal.
-    inPlace = Boolean(settings.paneInPlace && overflow && !modal);
-    placed = modal || (inPlace ? overflow : null);
-    const captureDim = overflow
-      ? {
-          ...dim,
-          scrollX: dim.overflow.scrollLeft,
-          scrollY: dim.overflow.scrollTop,
-          scrollWidth: dim.overflow.scrollWidth,
-          scrollHeight: dim.overflow.scrollHeight,
-          viewportWidth: dim.overflow.clientWidth,
-          viewportHeight: dim.overflow.clientHeight,
-        }
-      : dim;
-    let lastCrop = overflow?.crop || null;
-    dpr = dim.devicePixelRatio || 1;
-    const shellH = placed ? 0 : overflow?.crop?.y || 0;
-    if (placed) {
-      const bmp = await decode(await captureVisibleTabPaced(tab, guard));
-      baseCanvas = createCanvas(bmp.width, bmp.height);
-      baseCanvas.getContext("2d").drawImage(bmp, 0, 0);
-      bmp.close?.();
+    dim = await send("LONGSHOT_MEASURE", {
+      mode: paneMode, expandFrames: Boolean(!ownPage && settings.captureIframes),
+    });
+    if (!dim?.plan) throw new Error("Reload the page to update Longshot’s capture tools.");
+    const { plan } = dim;
+    if (mode === "pick") {
+      if (!plan.panes.some((pane) => !pane.obscured)) throw new Error("There are no scrolling panes in view.");
+      report("Select a pane", { index: 0, total: 1, phase: "select" });
+      const selected = await send("LONGSHOT_SELECT_PANE", { panes: plan.panes });
+      if (!Number.isInteger(selected)) throw new Error("Selection cancelled");
+      plan.selected = selected;
     }
-    if (mode === "full" && shellH > 8) {
-      const shellShot = await captureVisibleTabPaced(tab, guard);
-      shellCanvas = await cropVisible(
-        shellShot,
-        { x: 0, y: 0, w: dim.viewportWidth, h: shellH },
-        dpr,
-        { decode, createCanvas },
-      );
-    }
-    result = await runTiledCapture({
-      mode,
-      dim: captureDim,
-      scroll: async (x, y) => {
-        const pos = await guard.wait(sendToTab(tab.id, { type: "LONGSHOT_SCROLL", x, y }, ownPage));
-        if (pos?.crop) lastCrop = pos.crop;
-        return pos;
-      },
-      hideChrome: async (opts) => {
-        const reply = await guard.wait(sendToTab(tab.id, {
-          type: "LONGSHOT_HIDE_CHROME", ...opts, barsOnly: Boolean(modal), anchor: lastCrop,
-        }, ownPage));
-        return { bottomRects: (reply?.bottomRects || []).map((r) => ({ ...r, x: r.x - (lastCrop?.x || 0), y: r.y - (lastCrop?.y || 0) })) };
-      },
-      reset: (orig) => {
-        resetSent = true;
-        return sendToTab(tab.id, { type: "LONGSHOT_RESET", x: orig.x, y: orig.y }, ownPage);
-      },
-      captureTile: async () => {
+    result = await captureLayout({
+      dim, plan, mode: paneMode, keepFrame: true,
+      activate: (index, modal) => send("LONGSHOT_PANE", { index, modal }),
+      inventory: () => send("LONGSHOT_PANES"),
+      scroll: (x, y) => send("LONGSHOT_SCROLL", { x, y }),
+      measure: () => send("LONGSHOT_METRICS"),
+      hideChrome: (opts) => send("LONGSHOT_HIDE_CHROME", opts),
+      restore: (pos) => sendToTab(tab.id, { type: "LONGSHOT_RESTORE", ...pos }, ownPage),
+      captureTile: async (crop) => {
         const dataUrl = await captureVisibleTabPaced(tab, guard);
-        if (!lastCrop?.w || !lastCrop?.h) return dataUrl;
-        const canvas = await cropVisible(dataUrl, lastCrop, dpr, { decode, createCanvas });
+        if (!crop) return dataUrl;
+        const canvas = await cropVisible(dataUrl, crop, dim.devicePixelRatio || 1, { decode, createCanvas });
         return blobToDataUrl(await canvas.convertToBlob({ type: "image/png" }));
       },
       delay: (ms) => guard.wait(delay(ms)),
       onProgress: ({ index, total, text, phase }) => report(text, { index, total, phase }),
     });
   } finally {
-    if (!resetSent) {
-      await sendToTab(tab.id, { type: "LONGSHOT_RESET", x: dim?.scrollX, y: dim?.scrollY }, ownPage).catch(() => {});
-    }
+    await sendToTab(tab.id, { type: "LONGSHOT_RESET", ...dim?.original }, ownPage).catch(() => {});
   }
-
-  report("Stitching", { index: result.shots.length, total: result.shots.length, phase: "stitch" });
-
-  // Apply percentage scaling once, including shells/modal backdrops in the size budget.
-  const shellPx = shellCanvas ? shellCanvas.height : 0;
-  const width = baseCanvas
-    ? baseCanvas.width + Math.max(0, result.fullW * dpr - Math.round(placed.crop.w * dpr))
-    : Math.max(result.fullW * dpr, shellCanvas?.width || 0);
-  const height = baseCanvas
-    ? baseCanvas.height + Math.max(0, result.fullH * dpr - Math.round(placed.crop.h * dpr))
-    : result.fullH * dpr + shellPx;
-  const scale = limitScale(width, height + chromeHeight(settings), settings, (s) => {
-    const k = dpr * s;
-    let w = Math.max(1, Math.round(result.fullW * k));
-    let h = Math.max(1, Math.round(result.fullH * k));
-    if (shellCanvas) {
-      w = Math.max(w, Math.max(1, Math.round(shellCanvas.width * s)));
-      h += Math.max(1, Math.round(shellCanvas.height * s));
-    }
-    if (baseCanvas) {
-      w = Math.max(1, Math.round(baseCanvas.width * s)) + Math.max(0, w - Math.round(placed.crop.w * k));
-      h = Math.max(1, Math.round(baseCanvas.height * s)) + Math.max(0, h - Math.round(placed.crop.h * k));
-    }
-    return { width: w, height: h + Math.round(chromeHeight(settings) * s) };
-  });
-  let canvas = await stitch(result.shots, { fullW: result.fullW, fullH: result.fullH, dpr, scale }, { decode, createCanvas });
-  if (shellCanvas) canvas = stackVertical(shellCanvas, canvas, scale);
-  if (baseCanvas) {
-    const place = inPlace ? compositeShell : compositeModal;
-    canvas = place(baseCanvas, canvas, placed.crop, dpr, createCanvas, scale);
+  report("Stitching", { index: result.tiles, total: result.tiles, phase: "stitch" });
+  const dpr = dim.devicePixelRatio || 1;
+  const { scale, layout } = fitLayout(result, dpr, settings, chromeHeight(settings));
+  const images = [];
+  for (const { shots, fullW, fullH } of result.layers) {
+    images.push(await stitch(shots, { fullW, fullH, dpr, scale }, { decode, createCanvas }));
   }
-  canvas = compositeChrome(canvas, dim, settings, scale);
-  return finishCapture(canvas, dim, settings, { tab, popup, guard, alreadyScaled: true });
+  const canvas = compositeChrome(paintLayout(images, layout, createCanvas), dim, settings, scale);
+  const { panes, warnings, complete } = result;
+  return finishCapture(canvas, { ...dim, panes, warnings, complete }, settings,
+    { tab, popup: popup && mode !== "pick", guard, alreadyScaled: true });
 }
 
 function chromeHeight(settings) {

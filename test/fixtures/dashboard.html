@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Live scores</title>
+<style>
+  * { box-sizing: border-box }
+  html, body { margin: 0; height: 100%; overflow: hidden; color: white; background: #101522; font: 14px system-ui }
+  body { display: grid; grid-template: 60px minmax(0,1fr) 30px / 35% 35% 30% }
+  body.wide { grid-template-columns: 20% 55% 25% }
+  body.fixed #matches { position: fixed; left: 35%; top: 60px; width: 35%; height: calc(100vh - 90px) }
+  body.fixed aside { grid-column: 3 }
+  header, footer { grid-column: 1/-1; background: #262f49 }
+  article { display: grid; grid-template-rows: 30px minmax(0,1fr); min-height: 0 }
+  h2 { margin: 0; font-size: 15px; background: #323b54 }
+  aside { display: grid; grid-template-rows: repeat(2,minmax(0,1fr)); min-height: 0 }
+  section { overflow: auto; min-height: 0; background: #141930 }
+  section div { height: var(--length); background: repeating-linear-gradient(#1a2544 0 39px,#364362 39px 40px) }
+  section b { display: block; height: 20px; background: var(--end) }
+  #ranks { --length: 700px; --end: #ef4136 }
+  #matches { --length: 940px; --end: #09ca78 }
+  #live { --length: 540px; --end: #1682dd }
+  #online { --length: 620px; --end: #eb49b3 }
+  #online h2 { background: #966f1c }
+  #matches em { position: sticky; top: 0; display: block; height: 30px; background: #ba68c8 }
+  /* Only the centre grid scrolls. Dithered rails prevent any two consecutive
+     rows or columns from being identical, even in visually quiet areas. */
+  body.accents #matches div { width: 420px }
+  body.accents #ranks div { height: 432px; background: repeating-linear-gradient(#1a2544 0 9px, #364362 9px 10px) }
+  body.accents::before, body.accents::after, body.accents header::after, body.accents #ranks::after,
+  body.accents #matches::before, body.accents #matches::after {
+    content: ""; position: absolute; z-index: 1; pointer-events: none;
+  }
+  body.accents::before { left: 0; top: 0; width: 1px; height: 100%;
+    background: repeating-linear-gradient(#101522 0 1px, #1c2130 1px 2px) }
+  body.accents::after { left: 0; top: 0; width: 100%; height: 1px;
+    background: repeating-linear-gradient(90deg, #101522 0 1px, #121724 1px 2px) }
+  body.accents #ranks::after { top: 569px; left: 260px; width: 20px; height: 1px; background: #edad26 }
+  body.accents header::after { top: 30px; left: 559px; width: 1px; height: 20px; background: #edad26 }
+  body.accents #matches::before { top: 568px; left: 420px; width: 18px; height: 2px; background: #d438be }
+  body.accents #matches::after { top: 250px; left: 558px; width: 2px; height: 18px; background: #d438be }
+</style>
+<header>Scores</header>
+<article id="ranks"><h2>Leaderboard</h2><section class="panel-body"><div></div><b></b></section></article>
+<article id="matches"><h2>Recent matches</h2><section class="panel-body"><em></em><div></div><b></b></section></article>
+<aside>
+  <article id="live"><h2>Live</h2><section class="panel-body"><div></div><b></b></section></article>
+  <article id="online"><h2>Online</h2><section class="panel-body"><div></div><b></b></section></article>
+</aside>
+<footer>End of dashboard</footer>
+<script>
+  const params = new URLSearchParams(location.search);
+  if (params.has("wide")) document.body.classList.add("wide");
+  if (params.has("fixed")) document.body.classList.add("fixed");
+  if (params.has("accents")) {
+    document.body.classList.add("accents");
+    for (const id of ["ranks", "live", "online"]) document.getElementById(id).style.setProperty("--length", "100px");
+  }
+  if (params.has("filtered")) for (const id of ["ranks", "online"]) document.getElementById(id).style.setProperty("--length", "100px");
+  document.querySelectorAll("section").forEach((el, i) => el.scrollTop = 13 * (i + 1));
+  if (params.has("late")) {
+    const online = document.querySelector("#online section");
+    online.addEventListener("scroll", () => {
+      if (online.scrollTop > 100) document.querySelector("#live").style.setProperty("--length", "720px");
+    });
+  }
+  if (params.has("arrivals")) {
+    const matches = document.querySelector("#matches section");
+    matches.addEventListener("scroll", function append() {
+      if (matches.scrollTop + matches.clientHeight < matches.scrollHeight) return;
+      matches.removeEventListener("scroll", append);
+      setTimeout(() => matches.style.setProperty("--length", "1540px"), 250);
+    });
+  }
+</script>
+</html>

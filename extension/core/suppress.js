@@ -191,6 +191,8 @@ export function installHideSession(policy) {
 
   function hideable(el, style, vw, vh, opts, view) {
     const pos = style.position;
+    if (pos !== "fixed" && pos !== "sticky" && pos !== "absolute") return false;
+    if (opts?.anchor && globalThis.__longshotOverflow?.containsActive?.(el)) return false;
     const rect = el.getBoundingClientRect();
     const left = rect.left || 0;
     const top = rect.top || 0;
@@ -243,12 +245,13 @@ export function installHideSession(policy) {
     } catch {
       return;
     }
-    const doc = root.documentElement ? root : root;
+    const doc = root.ownerDocument || root;
     const html = doc.documentElement || globalThis.document?.documentElement;
     const body = doc.body || globalThis.document?.body;
     nodes.forEach((el) => {
       if (el === html || el === body) return;
       if (el.id === "longshot-capture-style") return;
+      if (el.shadowRoot) hideFloating(el.shadowRoot, opts, bottomRects, offset);
       let style;
       try {
         style = view.getComputedStyle(el);

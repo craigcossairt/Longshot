@@ -22,7 +22,27 @@ header, nav {
   flex-shrink: 0;
 }
 header { justify-content: space-between; flex-wrap: wrap; }
+header > div:first-child { min-width: 0; overflow-wrap: anywhere; }
 .meta { color: var(--muted); font-size: 12px; }
+.capture-warnings:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  flex-shrink: 0;
+  padding: 8px 12px;
+  max-height: min(20dvh, 112px);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+  background: var(--surface);
+  color: var(--fg);
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+}
+.capture-warnings strong { color: var(--primary); }
+.capture-warnings ul { flex: 1 1 280px; margin: 0; padding: 0 0 0 16px; }
+.capture-warnings li:only-child { list-style: none; margin-left: -16px; }
+.capture-warnings li::marker { color: var(--primary); }
 .save-status { color: var(--muted); font-size: 12px; max-width: 48ch; }
 .save-status.save-error { color: var(--fg); }
 .retry-save { margin-top: 4px; min-height: 44px; }

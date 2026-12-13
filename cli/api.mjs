@@ -1,12 +1,14 @@
 // Public API: import { captureOnPage } from "@craigcossairt/longshot".
 // Works on a Playwright Page the caller already holds (for example, one that
 // has signed in). This module and its imports never load playwright.
-import { EXIT, GROW_MAX_DEFAULT, WAIT_TIMEOUT_DEFAULT, WAIT_TIMEOUT_MAX, validHideSelector } from "./args.mjs";
+import { EXIT, GROW_MAX_DEFAULT, WAIT_TIMEOUT_DEFAULT, WAIT_TIMEOUT_MAX, paneOptionsError, validHideSelector } from "./args.mjs";
 import { normalizeAllowHosts } from "./host-guard.mjs";
+import { validateOutput } from "./output.mjs";
 import { capturePage, captureError, settingsFromOptions } from "./page-capture.mjs";
 import { buildVerdict, compareVerdict, parseBaseline } from "./verdict.mjs";
 
 export { EXIT, buildVerdict, compareVerdict, parseBaseline };
+export { compareImages } from "./pixel-diff.mjs";
 
 const ENGINES = new Set(["tiled", "native", "grow"]);
 const FORMATS = new Set(["png", "jpeg", "webp", "avif", "pdf"]);
@@ -24,6 +26,7 @@ function positiveInt(value, name) {
 function normalizeOptions(input) {
   const o = input ?? {};
   if (typeof o !== "object") throw captureError("options must be an object", EXIT.ARGS);
+  if (o.out != null) validateOutput(o.out);
   const fullPage = !(o.selector || o.region) && o.fullPage !== false;
   const engine = o.engine ?? "tiled";
   if (!ENGINES.has(engine)) throw captureError("engine must be tiled, native, or grow", EXIT.ARGS);
@@ -55,6 +58,13 @@ function normalizeOptions(input) {
   }
   if (o.wholeShell && !(fullPage && engine === "tiled")) {
     throw captureError("wholeShell needs a full-page tiled capture", EXIT.ARGS);
+  }
+  const paneError = paneOptionsError({ ...o, panes: o.panes ?? "auto", fullPage, engine });
+  if (paneError) {
+    // Translate the common CLI validation messages to the public option names.
+    const message = paneError.replace(/--([a-z-]+)/g, (_, flag) =>
+      flag === "no-overflow" ? "overflow: false" : flag.replace(/-([a-z])/g, (_, c) => c.toUpperCase()));
+    throw captureError(message, EXIT.ARGS);
   }
   if (o.viewport != null && !(Number.isInteger(o.viewport.width) && o.viewport.width > 0 && Number.isInteger(o.viewport.height) && o.viewport.height > 0)) {
     throw captureError("viewport must be { width, height } in whole CSS pixels", EXIT.ARGS);
@@ -89,8 +99,11 @@ function normalizeOptions(input) {
     hide: hide.map((s) => s.trim()),
     allowHosts,
     wholeShell: Boolean(o.wholeShell),
+    panes: o.panes ?? "auto",
+    paneSelector: o.paneSelector?.trim() ?? null,
+    requireComplete: Boolean(o.requireComplete),
     growMax: positiveInt(o.growMax, "growMax") ?? GROW_MAX_DEFAULT,
-    // Unset keeps the 50px minimum every engine uses to pick a pane.
+    // Unset follows the engine's policy, including the lower limit for panes: "all".
     growMinHidden: positiveInt(o.growMinHidden, "growMinHidden") ?? null,
     beforeScreenshot: o.beforeScreenshot ?? null,
     setViewport: o.viewport == null ? null : { width: o.viewport.width, height: o.viewport.height },
@@ -108,11 +121,13 @@ function normalizeOptions(input) {
  * page, as with page.emulateMedia.
  *
  * Returns { buffer, width, height, format, bytes, engine, tiles, url, finalUrl,
- * scroller, warnings, sha256, regions, verdict, path? }. A file is written
+ * scroller, panes, complete, warnings, sha256, regions, verdict, path? }. A file is written
  * only when `out` is given.
  *
  * Errors carry a numeric `code` from EXIT (6 wait-stable timeout, 7 host not
  * allowed, 2 bad options) and, for those two guards, a string `reason`.
+ * With requireComplete, an incomplete capture throws code 8. error.result
+ * contains the partial capture and its diagnostics.
  *
  * With `engine: "grow"`, `beforeScreenshot(page, info)` is awaited once, at
  * the final window size and right before the screenshot, with the same `page`
@@ -131,7 +146,13 @@ export async function captureOnPage(page, options = {}) {
     writeDefault: false,
   };
   const result = await capturePage(page, normalized, settings);
-  return { ...result, verdict: buildVerdict(result) };
+  const shot = { ...result, verdict: buildVerdict(result) };
+  if (normalized.requireComplete && shot.complete !== true) {
+    const error = captureError("Capture is incomplete", EXIT.INCOMPLETE, "incomplete");
+    error.result = shot;
+    throw error;
+  }
+  return shot;
 }
 
 // The same function under the name some callers expect.

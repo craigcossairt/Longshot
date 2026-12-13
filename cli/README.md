@@ -21,7 +21,8 @@ Playwright is a runtime dependency. The default `--channel chrome` uses the Chro
 
 Progress goes to stderr. One JSON object goes to stdout. Exit 5 means the baseline
 is missing or invalid, or the completed capture differs from it. Exit 6 means
-`--wait-stable` timed out; exit 7 means `--allow-host` refused the page.
+`--wait-stable` timed out. Exit 7 means `--allow-host` refused the page.
+Exit 8 means `--require-complete` found uncaptured content.
 
 ```
 node longshot.mjs --url https://example.com --full-page --out capture.png | jq -r .path
@@ -45,11 +46,26 @@ The tiled image should show the red header once. Native may also show it once on
 
 ## Overflow panes
 
-Tiled captures (default `--overflow`) look for a main `overflow: auto` scroller when the document itself does not scroll. `--no-overflow` always scrolls the page, matching the extension toggle off.
+For a dashboard, use a full-page tiled capture and specify the scope.
 
+```sh
+longshot --url https://example.com/scores --full-page --panes all --require-complete --out scores.png
+longshot --url https://example.com/scores --full-page --pane-selector "#matches .panel-body" --out recent.png
 ```
-node longshot.mjs --url file://$PWD/../test/fixtures/overflow.html --full-page --out artifacts/overflow-tiled.png
-```
+
+- `--panes auto` (default) follows a single main scrolling pane when the
+  document fits the window. It can crop to this pane when it is at least half
+  the window wide. For multiple significant scrolling panes or a narrow
+  column, it keeps the layout and reports the content still hidden.
+- `--panes all` expands independent scrolling panels where they sit. The
+  surrounding navigation, column headings and shorter lists appear once.
+  `--whole-shell` is the equivalent tiled option.
+- `--panes preserve` intentionally leaves each panel at its displayed size.
+- `--pane-selector` expands a single scrolling panel in place. Use a CSS
+  selector that matches exactly one panel. For an element crop use `--selector`.
+
+Choose one pane option per capture. `--no-overflow` disables pane capture.
+Only `--panes all` also works with `--engine grow`.
 
 ## API: capture a page you already hold
 
@@ -98,7 +114,8 @@ What `captureOnPage(page, options)` promises:
   stays on the page afterwards, as it would if you had called it yourself.
 - It writes a file only when you pass `out`. The result always has `buffer`.
 
-Options (all optional): `fullPage` (default `true`), `selector`, `region`,
+Optional settings include `fullPage` (default `true`), `selector`, `region`,
+`panes` (`"auto"`, `"preserve"`, `"all"`), `paneSelector`, `requireComplete`,
 `engine` (`"tiled"`, `"native"`, `"grow"`), `wholeShell`, `growMax`,
 `growMinHidden` and `beforeScreenshot` (both for `engine: "grow"`, see
 below), `overflow`, `format`, `maxBytes`, `out`, `url`, `viewport`, `wait`
@@ -107,11 +124,13 @@ below), `overflow`, `format`, `maxBytes`, `out`, `url`, `viewport`, `wait`
 `allowHosts`, `onProgress` (receives the progress lines the CLI prints).
 
 The result has `buffer`, `width`, `height`, `format`, `bytes`, `engine`,
-`tiles`, `url`, `finalUrl`, `scroller`, `warnings`, `sha256`, `regions`,
+`tiles`, `url`, `finalUrl`, `scroller`, `panes`, `complete`, `warnings`, `sha256`, `regions`,
 `verdict` (the same object the CLI writes as `.verdict.json`), and `path` when
 a file was written. Errors have a numeric `code` from the exported `EXIT`
-table: `2` bad options, `6` the page did not settle, `7` host not allowed.
-`compareVerdict` and `parseBaseline` are exported for baseline checks.
+table. Examples include `2` for bad options, `6` for a page that did not settle,
+and `7` for a disallowed host. With `requireComplete: true`, an incomplete
+capture throws with `code === EXIT.INCOMPLETE` (8). The partial shot,
+including the image buffer and diagnostics, stays available as `error.result`.
 
 Playwright stays an ordinary dependency so the `longshot` command keeps
 working with no extra install. The API path does not load it; your script's
@@ -127,6 +146,18 @@ Results, the JSON line and the verdict include:
   `{ "kind": "pane", "element": "main#content", "scrollHeight": 2100, "clientHeight": 552 }`
   for an inner overflow pane, `kind: "modal"` for a scrolling dialog, and
   `null` for viewport, `--selector` and `--region` captures.
+- `panes` describes the detected panels in CSS pixels, independent of device
+  scale and output resizing. Each entry identifies its element, position,
+  client and scroll sizes, captured dimensions, remaining `hiddenX` and
+  `hiddenY`, and a `complete` flag with a `reason`. Each axis counts distinct
+  coordinates captured. When a gap inside the image leaves both axes
+  individually covered, `firstGap` gives its first missing `{x, y}` and the
+  panel is marked incomplete.
+- Top-level `complete` refers to the requested scope. In particular, a
+  preserved or deliberately unselected panel can have hidden content even
+  when the requested capture finished. Check `warnings` for missed content,
+  caps and other limits. With `--require-complete`, a partial result still
+  saves the image and verdict and returns those paths with exit 8.
 
 Assert on `scroller.kind` to prove a capture followed the content and not an
 empty document. A baseline that records a scroller fails when the capture
@@ -137,17 +168,9 @@ compared.
 
 ## App shells: `--whole-shell` and `--engine grow`
 
-When the document does not scroll and an inner pane does, tiled captures crop
-to the pane, if it is at least half the window wide. A narrower scrolling box
-(one column of three, say) is part of the page rather than its main content,
-so tiled captures show the page as it is (since 1.9.0; until then
-such a box took the whole capture). Two other choices, both for a pane or box
-of any width:
-
-- `--whole-shell` keeps everything around the pane (top bar, nav rail) once and
-  stitches the pane at full height inside it. The frame is lengthened at its
-  most uniform band beside the pane, so items pinned to the top and bottom of a
-  nav rail stay at the top and bottom.
+- `--whole-shell` keeps the frame around each scrolling column. It stitches
+  the lists independently and makes room in each row for the longest list.
+  Stacked panels in a sidebar move down to make room for the panel above.
 - `--engine grow` makes the viewport taller until neither the document, the
   pane nor any other page-sized scroller hides anything, then takes one
   screenshot. Nothing scrolls, so charts
@@ -174,9 +197,9 @@ of any width:
   at least half the window wide that hides `growMinHidden` or more (50px by
   default).
 
-  Other page-sized scrollers are followed too: any visible element that
-  scrolls vertically, is at least half the window tall and hides at least
-  `growMinHidden` (default 50px), such as a sidebar beside the pane. Grow
+  Grow also follows scrolling columns and stacked panels that hide at least
+  `growMinHidden` (default 50px). Use `--panes all` to follow panels even
+  when only a few pixels remain hidden. Grow
   continues until none of them hides anything, within `--grow-max`. One that
   does not follow the window is left as it is, with a warning naming it
   (`engine grow left 1150px hidden in nav#sidebar: it did not follow the
@@ -185,10 +208,8 @@ of any width:
 
 ### Grow options in the API
 
-- `growMinHidden` (whole CSS px, default 50): how much a pane (or another
-  page-sized scroller) must hide before grow follows it. The default is the minimum every engine uses to choose a
-  pane, so a pane that hides less (say, 30px) is not grown and its last rows
-  are cut off. Set it as low as `1` to grow for any hidden height.
+- `growMinHidden` sets the minimum hidden height for grow in whole CSS
+  pixels. Use `1` for any hidden height. The default is 50.
 - `beforeScreenshot(page, info)`: an async function awaited once, after any
   grow steps (each followed by two animation frames), at the final window size, and right
   before the screenshot. `page` is the object you passed to `captureOnPage`;
@@ -260,7 +281,8 @@ Callers with their own Playwright script should usually skip the file and use
 `--allow-host <host[:port]>` (repeatable; API `allowHosts`) refuses a capture
 unless the page stays on the listed hosts. The check runs:
 
-1. on `--url` before any browser starts (CLI) or before navigation (API),
+1. on `--url` before launching the browser for a single shot, or before
+   opening the job's tab in a batch, and before navigation in the API,
 2. on every hop of the navigation's redirect chain, and the URL it lands on,
 3. after the waits, in case the page navigated itself, and
 4. after the capture, before anything is written.
@@ -269,8 +291,9 @@ Between those points, every main-frame navigation the page starts on its own
 (each redirect hop included) is watched too, so a page that leaves the list
 and comes back is still refused.
 
-A refusal exits 7 (`reason: "host-not-allowed"` in the API) and writes
-nothing. Matching is exact: `app.example.com` does not allow
+A refusal exits 7 (`reason: "host-not-allowed"` in the API) and writes no
+image or verdict. A batch records the refusal in its manifest. Matching is exact.
+`app.example.com` does not allow
 `sub.app.example.com` or `app.example.com.evil.test`. Hostnames are
 compared the way browsers parse them (case, punycode, IPv6 brackets,
 numeric IPv4 forms), and a trailing dot is ignored. An entry with a port
@@ -286,15 +309,80 @@ before Longshot refuses, and subframes and subresources are not checked.
 
 `--cdp ws://127.0.0.1:9222` attaches to a Chrome started with `--remote-debugging-port=9222`. The CLI opens a temporary tab in the existing browser context and closes that tab and its CDP connection when finished. Existing tabs and the browser remain open. There is no native-messaging host in this release. Image tiles are passed into the page as `Blob`s and capture styles use an inspector stylesheet, so strict CSP pages capture without overriding that browser's CSP.
 
-## Baseline / diff
+## Baseline and diff
 
-Every capture writes `<out>.verdict.json` next to the image (dimensions, format, engine, tiles, URL, sha256, 8×8 region hashes). Compare later with `--baseline prior.verdict.json`.
+The CLI saves the screenshot and a matching verdict such as `report.png` and
+`report.verdict.json`. If either name is taken, both files get the same free
+suffix. For example, a later `report.pdf` becomes `report (1).pdf` with
+`report (1).verdict.json`. Read `path` and `verdict` from stdout to get the
+actual filenames. Longshot refuses to reuse an explicit baseline as the new
+verdict.
 
-Comparison is structural (size, format, engine, tiles, URL) plus region hashes. Up to 5% of blocks may differ to absorb encoder/GPU noise. Full-file sha256 is recorded but is not the pass/fail gate. A missing, unreadable, or incomplete baseline is divergence (exit 5) before a capture starts. Baselines are read before any output is written; choose a different output basename so its verdict sidecar cannot overwrite the baseline.
+```sh
+longshot --url https://example.com --full-page --out prior.png
+longshot --url https://example.com --full-page --out current.png --baseline prior.verdict.json --check-region 40,100,320,80 --diff changes.png
+```
 
-Exit `5` means a baseline problem or a changed page. A missing or invalid baseline
-stops before capturing; a changed page still writes the new image and verdict.
-Exit `1` indicates capture or export failure.
+Default comparison checks dimensions, format, engine, tile count, URL,
+scroller, and any recorded pane coverage and completeness. It tolerates
+changes in up to 5% of the 8×8 grid to absorb rendering noise. The result
+lists `changedRegions` as zero-based indexes in row order.
+
+- `--threshold 0.1` permits up to 10% changed cells. A value of `0` requires
+  every grid hash to match. The range is 0 to 1 inclusive.
+- `--strict` requires all grid hashes and the file SHA-256 to match. Choose
+  either `--strict` or `--threshold`.
+- Repeat `--check-region x,y,w,h` to check important areas exactly, in pixels
+  of the final image after scaling. Any changed pixel or out-of-bounds
+  rectangle fails the check. The normal whole-image checks still apply.
+- `--diff changes.png` highlights changed pixels in magenta against a gray
+  copy of the capture. It adds a pixel count and a PNG path to the result.
+  Generating a diff leaves the chosen tolerance in effect.
+
+The last two options need the original image recorded in the baseline.
+Longshot verifies its SHA-256 before decoding it. A Longshot PDF uses the
+JPEG inside the document. Exit 5 indicates a baseline problem or a changed
+page. A missing or invalid verdict stops the run before capture. A changed
+page still produces a new image and verdict.
+
+For scripts the package exports `parseBaseline`, `compareVerdict` and
+`compareImages`. The latter accepts two shots with buffers and uses a
+temporary browser context to compare pixels. The caller owns the browser.
+
+```js
+import { compareImages, compareVerdict } from "@craigcossairt/longshot";
+const summary = compareVerdict(current.verdict, prior.verdict, { threshold: 0 });
+const pixels = await compareImages(browser, current, prior, {
+  checkRegions: [{ x: 40, y: 100, w: 320, h: 80 }],
+  diff: true,
+});
+// pixels.diff is a PNG Buffer. Both results include divergesFromBaseline and reasons.
+```
+
+## Batch captures
+
+```sh
+longshot --batch --url https://example.com --url https://example.com/news --viewport 390x844@2 --viewport 1280x800 --full-page --manifest shots/run.json
+```
+
+Batch mode captures each URL at every viewport in the order given. A batch
+launches one browser and creates a fresh context per job. Over CDP it opens
+a temporary tab per job in the existing context, using the browser's
+device scale. `--manifest` or multiple
+`--viewport` flags enable batch mode too. Choose `--viewport WxH[@scale]`
+separately from `--device`, `--width`, `--height` and `--scale`. Outside
+batch mode the last `--url` wins.
+
+The default manifest is `longshot.manifest.json`. Images and verdicts go
+beside it unless you supply an `--out` filename. Longshot adds a URL number,
+viewport and scale to the output and diff names, as in
+`capture-1-390x844@2.png`. Existing files keep their contents.
+
+The manifest and stdout include `total`, `failed` and a `results` array with
+each job's zero-based `urlIndex`, viewport, status, paths and diagnostics.
+Individual failures allow later jobs to run. The command exits with the first
+failure code. To compare a batch, pass the previous manifest to `--baseline`
+using the same URLs and viewports in the same order.
 
 ## URLs
 

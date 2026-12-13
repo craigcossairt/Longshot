@@ -1,17 +1,33 @@
 import { longshotHistoryGet } from "./history.js";
+import { DEFAULTS } from "./core/defaults.js";
 
 const status = document.getElementById("status");
 const fullBtn = document.getElementById("full");
+const paneMode = document.getElementById("paneMode");
 const visibleBtn = document.getElementById("visible");
 const regionBtn = document.getElementById("region");
 const progressWrap = document.getElementById("progressWrap");
 const progressFill = document.getElementById("progressFill");
 const progressBar = document.getElementById("progressBar");
-const captureButtons = [fullBtn, visibleBtn, regionBtn];
+const captureControls = [fullBtn, visibleBtn, regionBtn, paneMode];
+
+async function showSavedMode() {
+  const { captureOverflow, paneInPlace } = await chrome.storage.sync.get({
+    captureOverflow: DEFAULTS.captureOverflow,
+    paneInPlace: DEFAULTS.paneInPlace,
+  });
+  const label = !captureOverflow ? "Preserve layout" : paneInPlace ? "Lengthen panes in place" : "Auto";
+  paneMode.querySelector('option[value="full"]').textContent = `Saved · ${label}`;
+}
+
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "sync" && (changes.captureOverflow || changes.paneInPlace)) void showSavedMode();
+});
+void showSavedMode();
 
 function setBusy(busy) {
-  captureButtons.forEach((btn) => {
-    btn.disabled = busy;
+  captureControls.forEach((control) => {
+    control.disabled = busy;
   });
 }
 
@@ -54,15 +70,19 @@ async function copyFromHistory(id) {
   if (blob.type !== "image/png") {
     const bmp = await createImageBitmap(blob);
     const canvas = new OffscreenCanvas(bmp.width, bmp.height);
-    canvas.getContext("2d").drawImage(bmp, 0, 0);
+    try {
+      canvas.getContext("2d").drawImage(bmp, 0, 0);
+    } finally {
+      bmp.close();
+    }
     blob = await canvas.convertToBlob({ type: "image/png" });
   }
   await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
 }
 
 function run(mode) {
-  const selecting = mode === "region";
-  setProgress(0, 1, selecting ? "Select an area on the page" : "Capturing");
+  const prompt = mode === "pick" ? "Choose a pane on the page" : mode === "region" ? "Select an area on the page" : "";
+  setProgress(0, 1, prompt || "Capturing");
   setBusy(true);
   chrome.runtime.sendMessage({ type: "LONGSHOT_CAPTURE", mode }, (res) => {
     setBusy(false);
@@ -83,7 +103,7 @@ function run(mode) {
           setTimeout(() => window.close(), 600);
         })
         .catch(() => {
-          chrome.tabs.create({ url: chrome.runtime.getURL("editor.html") });
+          chrome.tabs.create({ url: chrome.runtime.getURL(`editor.html?id=${encodeURIComponent(res.copyId)}`) });
           window.close();
         });
       return;
@@ -91,10 +111,10 @@ function run(mode) {
     setProgress(1, 1, "Opening editor");
     window.close();
   });
-  if (selecting) window.close();
+  if (prompt) window.close();
 }
 
-fullBtn.addEventListener("click", () => run("full"));
+fullBtn.addEventListener("click", () => run(paneMode.value));
 visibleBtn.addEventListener("click", () => run("visible"));
 regionBtn.addEventListener("click", () => run("region"));
 document.getElementById("options").addEventListener("click", () => chrome.runtime.openOptionsPage());

@@ -165,6 +165,46 @@ describe("public API surface", () => {
 });
 
 describe("captureOnPage on a page the caller owns", { timeout: 240000 }, () => {
+  it("retries a missing Chromium screenshot once, only in the same document", async () => {
+    const { context, page } = await openPage(fixture("sticky.html"));
+    try {
+      const original = page.screenshot.bind(page);
+      const listeners = page.listenerCount("framenavigated");
+      const frameUnavailable = new Error("page.screenshot: Protocol error (Page.captureScreenshot): Unable to capture screenshot\nCall log:");
+      const calls = [];
+      page.screenshot = async (options) => {
+        calls.push(options);
+        if (calls.length === 1) throw frameUnavailable;
+        return original(options);
+      };
+      const visible = { fullPage: false };
+      const result = await captureOnPage(page, visible);
+      assert.equal(calls.length, 2);
+      assert.deepEqual(calls[0], calls[1]);
+      assert.equal(result.tiles, 1);
+      assert.equal(decodePng(result.buffer).width, 800);
+      assert.equal(page.listenerCount("framenavigated"), listeners);
+
+      for (const [error, reload, expected] of [
+        [frameUnavailable, false, 2],
+        [new Error("Selector wait timed out"), false, 1],
+        [frameUnavailable, true, 1],
+      ]) {
+        let attempts = 0;
+        page.screenshot = async () => {
+          attempts++;
+          if (reload) await page.reload();
+          throw error;
+        };
+        await assert.rejects(captureOnPage(page, visible), (e) => e === error);
+        assert.equal(attempts, expected);
+        assert.equal(page.listenerCount("framenavigated"), listeners);
+      }
+    } finally {
+      await context.close();
+    }
+  });
+
   it("copies the caller's option objects, so changing them later cannot change the capture", async () => {
     const { context, page } = await openPage(fixture("sticky.html"));
     try {

@@ -10,6 +10,9 @@ import {
 import { exportCapture } from "./export.js";
 import { exportBundle } from "./bundle.js";
 import { sheetBlob } from "./sheet.js";
+import { installHostCapture } from "./host-capture.js";
+
+installHostCapture();
 
 const rows = document.getElementById("rows");
 const empty = document.getElementById("empty");
@@ -160,6 +163,13 @@ function render() {
     dims.className = "dims";
     dims.textContent = `${item.width} × ${item.height}`;
     meta.append(dims);
+    if (item.complete === false) {
+      const partial = document.createElement("span");
+      partial.className = "partial";
+      partial.textContent = "Partial capture";
+      partial.title = item.warnings?.join("\n") || "Open the capture for details.";
+      meta.append(partial);
+    }
     if (item.edited) {
       const edited = document.createElement("span");
       edited.className = "edited";

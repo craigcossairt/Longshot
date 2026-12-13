@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8">
+  <title>Changing list</title>
+  <style>
+    html,body { margin: 0; background: #ecdfdb }
+    header { height: 48px; background: #143c5a }
+    main { width: 650px; height: calc(100vh - 48px); overflow: auto; margin: 0 auto }
+    section { background: #395db8; height: 450px; scroll-snap-align: start }
+    section:nth-child(even) { background: #2f509e }
+    section:last-child { position: relative; background: #243674 }
+    section:last-child::after { content: ""; position: absolute; inset: auto 0 0; height: 20px; background: #24b474 }
+    .document main { height: auto; width: auto; overflow: visible }
+    .tall main { height: 760px }
+    .delayed section { height: 250px }
+    .delayed section.extra { height: 600px }
+    .clipped article { height: 360px; overflow: clip }
+    .frame iframe { display:block; width:100%; border:none; height:120px }
+    .frame footer { height: 70px; background: #24b474 }
+  </style>
+  <header></header>
+  <article><main id="list"><section></section><section></section><section></section><section></section></main></article>
+  <script>
+    const params = new URLSearchParams(location.search);
+    document.body.className = [...params.keys()].join(" ");
+    const root = params.has("document") ? document.documentElement : document.querySelector("main");
+    if (params.has("snap")) root.style.setProperty("scroll-snap-type", "y mandatory", "important");
+    if (params.has("delayed")) {
+      const listener = params.has("document") ? window : root;
+      listener.addEventListener("scroll", function onScroll() {
+        if (root.scrollTop + root.clientHeight < root.scrollHeight - 1) return;
+        listener.removeEventListener("scroll", onScroll);
+        setTimeout(() => {
+          const row = document.createElement("section");
+          row.className = "extra";
+          document.querySelector("main").append(row);
+        }, 260);
+      });
+    }
+    if (params.has("frame")) {
+      document.querySelector("article").innerHTML = '<iframe title="Details" srcdoc="<style>body { margin:0; height:1200px; background:#395db8 }</style>"></iframe><footer></footer>';
+    }
+  </script>
+</html>

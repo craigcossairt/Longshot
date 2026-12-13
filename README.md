@@ -4,10 +4,9 @@
   <img src="https://raw.githubusercontent.com/craigcossairt/Longshot/main/extension/icons/icon128.png" alt="Longshot icon" width="72" height="72" />
 </p>
 
-Full-page screenshots that come out right. Sticky headers are suppressed after
-the first tile instead of repeating down the image, and overflow panes
-(Gmail-style inner scrollers) are captured when the page itself does not
-scroll. Nothing is uploaded.
+Capture a long page, a single feed, or a dashboard with several scrolling
+columns. Longshot keeps sticky headers once and can expand each panel where
+it sits. Captures stay local.
 
 Two ways to run it, one capture engine behind both:
 
@@ -26,7 +25,7 @@ There is no website to run.
 
 - Full page, visible viewport, or drag to select an area
 - Sticky headers hidden after the first tile so they are not repeated
-- Overflow panes (Gmail-style inner scrollers) captured when the page itself does not scroll
+- Capture one scrolling list or all independent panes, including stacked panels
 - Editor: crop, pen, highlighter, shapes, text, stamps, redact, undo/redo, and zoom (fit to width, 15–200%)
 - Redact draws an opaque box. Exports, copies and bundles contain only the box, never what it covers.
   The editable original stays in this browser's Files, so you can undo or move the box later.
@@ -55,14 +54,32 @@ Sideload is the supported install. A Chrome Web Store listing is not published.
 
 Right-click the toolbar icon → **Options** for format, folder, one-click
 capture, skip-the-editor, inner frames, and overflow panes. If one-click is
-on, the icon starts a capture instead of opening the menu. **Scroll overflow
-panes** is on by default: when the page itself does not scroll, Longshot
-captures the main `overflow: auto` feed instead, if it is at least half the
-window wide. A narrower scrolling box (one column of a dashboard) is part of
-the page, so the page is captured as shown. Turn on **Lengthen panes in
-place** to keep the whole page and stretch the pane or box to its full
-length where it sits, for any width (it must still cover a quarter of the
-window).
+on, the icon starts a capture directly. To update an unpacked installation,
+replace the files in the same extension folder and reload Longshot in the
+browser's extension manager. Keep the existing installation for access to its
+local history. Refresh any Longshot tabs left open during the update.
+
+### Capture a dashboard
+
+The popup lets you override the saved setting for one **Full page** capture.
+
+| Choice | Result |
+| --- | --- |
+| Auto | Expand a single main feed. Keep the layout when several columns scroll independently. |
+| Preserve layout | Scroll the document and leave panels at their current positions. |
+| Expand selected pane | Click one highlighted panel, or use Tab and Enter. Escape cancels. |
+| Expand all panes | Expand visible, independent lists in their original columns. Each panel moves down to make room for the one above it. |
+
+To make **Expand all panes** the default, enable both **Scroll overflow panes**
+and **Lengthen panes in place** in Settings. Choose **Visible viewport** for a
+single shot of exactly what's on screen, including iframes at their current sizes.
+
+Longshot rechecks the page size while capturing. The editor and Files flag
+partial captures if content keeps growing, a section is unreachable, or a
+nested or overlapping list cannot be included. If you skip the editor, look
+for **!** on the toolbar. Live data can change between tiles. A complete result
+means the requested scroll area was covered, with no guarantee that all rows
+represent the same instant.
 
 ## CLI (optional)
 
@@ -80,7 +97,16 @@ npm install
 npx longshot --url https://example.com --full-page --out capture.png
 ```
 
-See [cli/README.md](cli/README.md) for engines, exit codes, and `--cdp`.
+For a dashboard, use `--full-page --panes all --require-complete` or expand a
+single list with `--pane-selector "#recent .panel-body"`. Each CLI capture
+gets its own verdict with per-panel coverage and warnings. A required but
+incomplete capture returns exit code 8 and keeps the image for inspection.
+
+Compare a baseline with `--strict`, customize the changed-cell tolerance with
+`--threshold`, or check exact pixels in a rectangle with `--check-region`.
+Add `--diff changes.png` for a highlighted image. For a set of URLs and screen
+sizes, `--batch` reuses a browser and writes a results manifest.
+See [cli/README.md](cli/README.md) for examples and exit codes.
 
 ### API: capture a page your script already holds
 
@@ -120,29 +146,22 @@ signed out. Details in [cli/README.md](cli/README.md#signed-in-pages-without-a-d
   DOM and scroller sizes have stopped changing. Exit 6 if the page never
   settles, instead of capturing it half drawn.
 
-Also new in 1.6.0: `finalUrl` and `scroller` in every result and verdict,
-`--color-scheme`, `--reduced-motion`, repeatable `--hide` and `--wait`,
-`--whole-shell` for app shells with a fixed sidebar, and `--engine grow` for
-pages that redraw on scroll.
+### Pages that redraw while scrolling
 
-New in 1.7.0, for `engine: "grow"` in the API: `growMinHidden` grows panes
-that hide less than 50px, and `beforeScreenshot(page, info)` runs at the
-final window size just before the shot (to wait for charts, or to refuse the
-capture). A pane with a fixed height that does not follow the window is now
-captured at the original size with a warning, instead of growing to the cap.
-Details in [cli/README.md](cli/README.md#grow-options-in-the-api).
+Try `--engine grow --panes all` for a dashboard that redraws on scroll.
+Grow increases the viewport height so the browser can show multiple lists
+in one shot. A fixed-height panel may remain clipped. Use `--require-complete`
+to catch this, or use the default tiled engine to scroll that panel.
 
-New in 1.9.0, for `--engine grow` / `engine: "grow"`: the pane is chosen by
-how much it hides below, so a wide table inside it no longer takes its place
-and leaves the capture one screen tall. Grow also keeps going until every
-page-sized scroller (a sidebar whose links run past the window, say) shows
-its end, within `--grow-max`.
+In the API, `beforeScreenshot(page, info)` runs at the final viewport size
+so you can wait for a chart to finish drawing. See the
+[grow options](cli/README.md#grow-options-in-the-api).
 
-Also new in 1.9.0: tiled captures (and the extension) follow an inner pane
-only when it is at least half the window wide. A narrower scrolling box is
-part of the page, which is captured as shown. `--whole-shell`, grow and the
-extension's **Lengthen panes in place** still follow a box of any width and
-lengthen it in place.
+## Image quality
+
+Downloading an unchanged capture preserves its original bytes. Edited
+images and PDFs honor the capture's file-size limit. The editable source
+and clipboard keep their full resolution.
 
 ## Privacy
 
