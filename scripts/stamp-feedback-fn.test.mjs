@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -61,4 +61,20 @@ test("the deployed feedback function retires old clients without reading or send
     assert.equal(result.url, "https://github.com/craigcossairt/Longshot/issues/new");
   }
   assert.equal(network.mock.callCount(), 0);
+
+  // On Vercel, Nitro links this route to the studio's shared function.
+  const server = join(output, "functions/__server.func");
+  const feedback = join(output, "functions/api/feedback.func");
+  mkdirSync(server, { recursive: true });
+  const manifest = join(server, ".vc-config.json");
+  const runtime = JSON.stringify({ handler: "index.mjs", runtime: "nodejs24.x" });
+  writeFileSync(manifest, runtime);
+  rmSync(feedback, { recursive: true });
+  symlinkSync(server, feedback, "junction");
+  const original = JSON.stringify({ version: 3, routes: [fallback] });
+  writeFileSync(config, original);
+  stamp();
+  assert.equal(readFileSync(manifest, "utf8"), runtime);
+  assert.equal(readFileSync(config, "utf8"), original);
+  assert.throws(() => readFileSync(join(server, "index.js")), { code: "ENOENT" });
 });

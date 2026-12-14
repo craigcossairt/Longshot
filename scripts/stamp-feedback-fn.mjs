@@ -1,4 +1,4 @@
-import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { feedbackRetired } from "../server/feedback.mjs";
@@ -25,6 +25,14 @@ if (existsSync(tslibSrc) && existsSync(serverFunc)) {
     cpSync(tslibSrc, join(destRoot, "node_modules", "tslib"), { recursive: true });
   }
   console.log("stamp-feedback-fn: copied tslib into __server.func");
+}
+
+// Nitro can route /api/feedback through a link to the same function that
+// serves every page. The built-in route already returns 410 in that case.
+// Never replace the shared function's handler or runtime configuration.
+if (existsSync(funcDir) && existsSync(serverFunc) && realpathSync(funcDir) === realpathSync(serverFunc)) {
+  console.log("stamp-feedback-fn: using the built-in Nitro feedback route");
+  process.exit(0);
 }
 
 const handler = `module.exports = async (req, res) => {
