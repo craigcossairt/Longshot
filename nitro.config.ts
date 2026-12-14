@@ -21,10 +21,7 @@ function functionDirs(dir: string, found: string[] = []) {
   return found;
 }
 
-export function stampTslib(nitro?: { options?: { output?: { dir?: string; serverDir?: string } } }) {
-  const output = nitro?.options?.output;
-  if (output?.serverDir) copyTslib(output.serverDir);
-  if (output?.dir) copyTslib(output.dir);
+export function stampTslib() {
   copyTslib(join(process.cwd(), ".output", "server"));
   for (const dir of functionDirs(join(process.cwd(), ".vercel", "output", "functions"))) {
     copyTslib(dir);
@@ -36,9 +33,8 @@ export default defineConfig({
   noExternals: true,
   traceDeps: ["tslib*"],
   hooks: {
-    compiled(nitro) {
-      stampTslib(nitro);
-    },
+    // Nitro's Vercel preset owns the compiled hook that writes the routing
+    // and function manifests. Copy tslib only after those files are built.
     close() {
       stampTslib();
     },

@@ -16,9 +16,16 @@ test("the deployed feedback function retires old clients without reading or send
     copyFileSync(new URL("../" + file, import.meta.url), join(dir, file));
   }
   const config = join(output, "config.json");
+  const stamp = () =>
+    execFileSync(process.execPath, ["scripts/stamp-feedback-fn.mjs"], {
+      cwd: dir,
+      windowsHide: true,
+      stdio: "pipe",
+    });
+  assert.throws(stamp, /Missing Vercel routing manifest/);
   const fallback = { src: "/(.*)", dest: "/__server" };
   writeFileSync(config, JSON.stringify({ version: 3, routes: [fallback] }));
-  execFileSync(process.execPath, ["scripts/stamp-feedback-fn.mjs"], { cwd: dir, windowsHide: true });
+  stamp();
   assert.deepEqual(JSON.parse(readFileSync(config, "utf8")).routes, [
     { src: "^/api/feedback$", dest: "/api/feedback" },
     fallback,

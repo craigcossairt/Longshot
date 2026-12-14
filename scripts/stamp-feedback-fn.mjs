@@ -15,6 +15,10 @@ if (!existsSync(output)) {
   process.exit(0);
 }
 
+if (!existsSync(configPath)) {
+  throw new Error("Missing Vercel routing manifest. Check the Nitro preset's compiled hook.");
+}
+
 if (existsSync(tslibSrc) && existsSync(serverFunc)) {
   for (const destRoot of [serverFunc, join(serverFunc, "_libs")]) {
     mkdirSync(join(destRoot, "node_modules"), { recursive: true });
@@ -50,14 +54,10 @@ writeFileSync(
   }),
 );
 
-if (existsSync(configPath)) {
-  const config = JSON.parse(readFileSync(configPath, "utf8"));
-  const routes = Array.isArray(config.routes) ? config.routes : [];
-  const dest = "/api/feedback";
-  const route = { src: "^/api/feedback$", dest };
-  config.routes = [route, ...routes.filter((item) => item.dest !== dest && item.src !== route.src)];
-  writeFileSync(configPath, JSON.stringify(config));
-  console.log("stamp-feedback-fn: patched config.json");
-} else {
-  console.log("stamp-feedback-fn: wrote standalone function; left routing to Nitro");
-}
+const config = JSON.parse(readFileSync(configPath, "utf8"));
+const routes = Array.isArray(config.routes) ? config.routes : [];
+const dest = "/api/feedback";
+const route = { src: "^/api/feedback$", dest };
+config.routes = [route, ...routes.filter((item) => item.dest !== dest && item.src !== route.src)];
+writeFileSync(configPath, JSON.stringify(config));
+console.log("stamp-feedback-fn: patched config.json");
