@@ -40,7 +40,10 @@ function InstallPage() {
             </li>
             <li className="flex gap-3">
               <FolderOpen className="mt-0.5 size-4 shrink-0 text-primary" />
-              <span>Load unpacked, and choose the unzipped <strong>longshot-extension</strong> folder.</span>
+              <span>
+                Select <strong>Load unpacked</strong> and choose the extracted folder containing{" "}
+                <code>manifest.json</code>.
+              </span>
             </li>
           </ol>
           <Button asChild className="mt-6">
@@ -53,9 +56,9 @@ function InstallPage() {
 
         <div className="mt-6 space-y-4 text-sm leading-7 text-muted">
           <p>
-            Click the Longshot icon on any page. The stitch opens in a new tab with copy, download,
-            PDF, crop, and annotation. Options live under the extension details, and match the
-            settings in this studio.
+            Click the Longshot icon on a page to capture it. The editor lets you crop, annotate,
+            copy, or export your capture. Feedback opens a public GitHub issue. If your editor
+            still shows an email form, update to the download above.
           </p>
           <p>
             This preview cannot inject into other websites. That is what the extension is for. Use

@@ -124,19 +124,17 @@
             <path d="M12 7v5l4 2" />
           </svg>
         </a>
-        <button id="feedback" class="icon" title="Feedback" aria-label="Feedback">
+        <button id="feedback" class="icon" title="Feedback" aria-label="Feedback" aria-controls="feedbackPanel" aria-expanded="false">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
           </svg>
         </button>
         <div id="feedbackPanel" class="panel" hidden>
-          <p class="panel-title">Feedback</p>
-          <p class="hint">Sent privately. No email address is collected or shown.</p>
-          <textarea id="feedbackBody" placeholder="What should we improve?" rows="5"></textarea>
-          <p class="hint" id="feedbackStatus"></p>
+          <p class="panel-title">Feedback on GitHub</p>
+          <p class="hint">GitHub issues are public. Leave out private details and screenshots.</p>
           <div class="panel-actions">
-            <button type="button" id="feedbackCancel">Cancel</button>
-            <button type="button" class="primary" id="feedbackSubmit">Submit</button>
+            <button type="button" id="feedbackCancel">Close</button>
+            <a href="https://github.com/craigcossairt/Longshot/issues/new" target="_blank" rel="noopener noreferrer">Open GitHub issue</a>
           </div>
         </div>
       </div>
@@ -154,7 +152,6 @@
     </div>
     <input id="file" type="file" accept="image/*" hidden />
     <script src="history.js"></script>
-    <script src="feedback.js"></script>
     <script src="pdf.js"></script>
     <script src="editor.js"></script>
   </body>
