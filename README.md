@@ -47,10 +47,10 @@ There is no website to run.
 
 Sideload is the supported install. A Chrome Web Store listing is not published.
 
-1. Clone this repo.
+1. Clone this repo or [download and unzip the extension](https://longshot-seven.vercel.app/longshot-extension.zip).
 2. Open `chrome://extensions` or `brave://extensions`.
 3. Turn on Developer mode.
-4. Load unpacked and choose the `extension/` folder.
+4. Load unpacked and choose the folder containing `manifest.json` (the `extension/` folder in a clone).
 
 Right-click the toolbar icon → **Options** for format, folder, one-click
 capture, skip-the-editor, inner frames, and overflow panes. If one-click is
@@ -165,8 +165,9 @@ and clipboard keep their full resolution.
 
 ## Privacy
 
-See [PRIVACY.md](PRIVACY.md). Screenshots are not uploaded. Feedback you send
-from the editor goes only to the maintainer.
+See [PRIVACY.md](PRIVACY.md). Captures stay local. Feedback opens a blank
+[GitHub issue](https://github.com/craigcossairt/Longshot/issues/new). Issues are public.
+Leave out private information and screenshots.
 
 ## License
 

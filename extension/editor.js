@@ -1,5 +1,4 @@
 import { exportCapture } from "./export.js";
-import { sendLongshotFeedback } from "./feedback.js";
 import { installHostCapture } from "./host-capture.js";
 import { longshotHistoryGet, longshotHistoryUpdate } from "./history.js";
 import { drawAnnotation, documentBlob, documentFile, blobDataUrl, highlightWidth } from "./editor-document.js";
@@ -936,11 +935,11 @@ document.getElementById("settings").addEventListener("click", () => {
 });
 
 const feedbackPanel = document.getElementById("feedbackPanel");
-const feedbackBody = document.getElementById("feedbackBody");
-const feedbackStatus = document.getElementById("feedbackStatus");
+const feedbackButton = document.getElementById("feedback");
 
 function hidePanels() {
   feedbackPanel.hidden = true;
+  feedbackButton.setAttribute("aria-expanded", "false");
 }
 
 function loadRecord(next) {
@@ -983,30 +982,22 @@ function loadRecord(next) {
   history.replaceState(null, "", "editor.html?id=" + encodeURIComponent(record.id));
 }
 
-document.getElementById("feedback").addEventListener("click", (e) => {
+feedbackButton.addEventListener("click", (e) => {
   e.stopPropagation();
   emojiPicker.hidden = true;
   feedbackPanel.hidden = !feedbackPanel.hidden;
-  if (!feedbackPanel.hidden) feedbackBody.focus();
+  feedbackButton.setAttribute("aria-expanded", String(!feedbackPanel.hidden));
+  if (!feedbackPanel.hidden) feedbackPanel.querySelector("a").focus();
 });
 document.getElementById("feedbackCancel").addEventListener("click", () => {
-  feedbackBody.value = "";
-  feedbackStatus.textContent = "";
   hidePanels();
+  feedbackButton.focus();
 });
-document.getElementById("feedbackSubmit").addEventListener("click", async () => {
-  const text = feedbackBody.value.trim();
-  if (!text) return;
-  feedbackStatus.textContent = "Sending…";
-  try {
-    const result = await sendLongshotFeedback(text);
-    feedbackStatus.textContent = result.delivered ? "Sent. Thank you." : "Could not send feedback. Your message is still here; try again.";
-    if (result.delivered) {
-      feedbackBody.value = "";
-      setTimeout(hidePanels, 1200);
-    }
-  } catch {
-    feedbackStatus.textContent = "Could not send feedback. Try again in a moment.";
+feedbackPanel.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    e.stopPropagation();
+    hidePanels();
+    feedbackButton.focus();
   }
 });
 feedbackPanel.addEventListener("click", (e) => e.stopPropagation());

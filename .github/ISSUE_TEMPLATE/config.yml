@@ -5,4 +5,4 @@ contact_links:
     about: Use GitHub’s private advisory form. Do not file public issues for vulnerabilities.
   - name: Product feedback
     url: https://github.com/craigcossairt/Longshot/issues/new
-    about: Open an issue, or use Feedback in the extension editor.
+    about: Open a public issue. Leave out private information and screenshots.

@@ -130,18 +130,27 @@ it("persists annotations and crop undo/redo, reopens editable content, and expor
   } finally { await ext.context.close(); }
 });
 
-it("retains a failed feedback draft and reports stale editor saves without resurrecting deleted captures", { timeout: 300000 }, async () => {
+it("links to public GitHub feedback and reports stale saves without resurrecting deleted captures", { timeout: 300000 }, async () => {
   const ext = await launchExtension();
   try {
     const { page, id } = await seed(ext);
-    await page.route("**/api/feedback", (route) => route.fulfill({ status: 503, contentType: "application/json", body: '{"delivered":false}' }));
+    const requests = [];
+    await ext.context.route("https://**/*", (route) => {
+      requests.push([route.request().method(), route.request().url()]);
+      return route.fulfill({ status: 200, body: "GitHub" });
+    });
     await page.locator("#feedback").click();
-    await page.locator("#feedbackBody").fill("Please keep this draft");
-    await page.locator("#feedbackSubmit").click();
-    await page.waitForFunction(() => document.getElementById("feedbackStatus").textContent.includes("Could not send"));
-    assert.equal(await page.locator("#feedbackBody").inputValue(), "Please keep this draft");
-    assert.equal(await page.locator("#feedbackPanel").isVisible(), true);
+    const panel = page.locator("#feedbackPanel");
+    assert.match(await panel.innerText(), /issues are public/i);
+    assert.equal(await panel.locator("textarea").count(), 0);
+    const link = panel.getByRole("link", { name: "Open GitHub issue" });
+    assert.equal(await link.getAttribute("rel"), "noopener noreferrer");
+    const [issue] = await Promise.all([ext.context.waitForEvent("page"), link.click()]);
+    await issue.waitForLoadState();
+    assert.deepEqual(requests, [["GET", "https://github.com/craigcossairt/Longshot/issues/new"]]);
+    await issue.close();
     await page.locator("#feedbackCancel").click();
+    assert.equal(await panel.isVisible(), false);
     await page.evaluate(async (id) => (await import("./history.js")).longshotHistoryDelete([id]), id);
     await page.locator('[data-tool="rect"]').click();
     await drag(page, [40, 40], [130, 100]);

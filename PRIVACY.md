@@ -16,7 +16,7 @@ Longshot is built to keep captures local.
   Longshot writes the image from that same tab.
 - Optional download folders you pick stay on this computer via the File System
   Access API.
-- Feedback is sent only if you submit it. The note goes privately to the
-  maintainer. No email address is collected from you, and none is shown in
-  Settings.
+- Feedback opens a blank issue on GitHub. Longshot does not attach a capture,
+  page address, or message. Anything you choose to post there is public and
+  associated with your GitHub account.
 - There are no accounts, analytics pixels, or ad networks.
