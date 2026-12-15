@@ -1,4 +1,5 @@
 import { exportCapture } from "./export.js";
+import { captureMessages } from "./capture-messages.js";
 import { installHostCapture } from "./host-capture.js";
 import { longshotHistoryGet, longshotHistoryUpdate } from "./history.js";
 import { drawAnnotation, documentBlob, documentFile, blobDataUrl, highlightWidth } from "./editor-document.js";
@@ -949,8 +950,7 @@ function loadRecord(next) {
   showRecordSize();
   const warnings = document.getElementById("captureWarnings");
   const list = warnings.querySelector("ul");
-  const messages = record.warnings?.length ? record.warnings :
-    record.complete === false ? ["Some requested content is missing."] : [];
+  const messages = captureMessages(record);
   warnings.querySelector("strong").textContent = record.complete === false ? "Partial capture" : "Capture notes";
   list.replaceChildren();
   for (const message of messages) {

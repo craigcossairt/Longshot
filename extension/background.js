@@ -15,6 +15,7 @@ import {
   stitch,
 } from "./core/index.js";
 import { getSettings, saveExport } from "./export.js";
+import { captureMessages } from "./capture-messages.js";
 import { longshotMigrateCurrent, longshotPushHistory, longshotSetCurrent } from "./history.js";
 
 function isBrowserUiPage(url) {
@@ -146,7 +147,7 @@ async function copyPngViaTab(tabId, dataUrl) {
 function showSkipResult(record) {
   if (record.complete === false) {
     void chrome.action.setBadgeText({ text: "!" });
-    void chrome.action.setTitle({ title: "Partial capture. " + (record.warnings?.[0] || "See Files for details.") });
+    void chrome.action.setTitle({ title: "Partial capture. " + captureMessages(record)[0] });
     return;
   }
   void chrome.action.setBadgeBackgroundColor({ color: "#d2d6d0" });

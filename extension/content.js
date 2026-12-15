@@ -225,7 +225,7 @@
         button.style.cssText = `left:${pane.x}px;top:${pane.y}px;width:${pane.w}px;height:${pane.h}px`;
         const label = document.createElement("span");
         label.textContent = `Pane ${i + 1}`;
-        button.setAttribute("aria-label", `Expand pane ${i + 1}, ${pane.element}, ${pane.scrollHeight} pixels tall`);
+        button.setAttribute("aria-label", `Expand pane ${i + 1} of ${eligible.length}, ${pane.scrollHeight} pixels tall`);
         button.append(label);
         button.addEventListener("click", () => done(pane.index));
         shade.append(button);
