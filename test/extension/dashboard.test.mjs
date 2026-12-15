@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
-import { currentCapture, launchExtension, openPopup, requestCapture, serveFixtures, setSettings } from "./harness.mjs";
+import {
+  clickPopupAndWaitForClose,
+  currentCapture,
+  launchExtension,
+  openPopup,
+  requestCapture,
+  serveFixtures,
+  setSettings,
+} from "./harness.mjs";
 import { checkAccents, checkDashboard, scrollPositions } from "../helpers/dashboard.mjs";
 import { decodePng, pixel } from "../helpers/png.mjs";
 
@@ -105,9 +113,7 @@ describe("independent dashboard scrolling panels", () => {
     await withPage("", async (page, ext, popup) => {
       const before = await scrollPositions(page);
       await popup.locator("#paneMode").selectOption("pick");
-      const closed = popup.waitForEvent("close");
-      await popup.locator("#full").click();
-      await closed;
+      await clickPopupAndWaitForClose(popup, "#full");
       await page.locator("#longshot-pane-picker").waitFor();
       const editor = ext.context.waitForEvent("page", (p) => p.url().includes("editor.html"));
       await page.mouse.click(430, 280);

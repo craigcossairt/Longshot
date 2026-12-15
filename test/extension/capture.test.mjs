@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import {
+  clickPopupAndWaitForClose,
   currentCapture,
   launchExtension,
   openPopup,
@@ -50,9 +51,7 @@ describe("extension capture", { timeout: 300000 }, () => {
       const page = await ext.context.newPage();
       await page.goto(server.url("sticky.html"));
       const popup = await openPopup(ext);
-      const closed = popup.waitForEvent("close");
-      await popup.click("#visible");
-      await closed;
+      await clickPopupAndWaitForClose(popup, "#visible");
       await ext.context.grantPermissions(["clipboard-read"], { origin: new URL(page.url()).origin });
       const types = await page.evaluate(async () => (await navigator.clipboard.read()).flatMap((item) => item.types));
       assert.deepEqual(types, ["image/png"]);
@@ -67,9 +66,7 @@ describe("extension capture", { timeout: 300000 }, () => {
       const files = await ext.context.newPage();
       await files.goto(ext.extUrl("files.html"));
       const popup = await openPopup(ext);
-      const closed = popup.waitForEvent("close");
-      await popup.click("#visible");
-      await closed;
+      await clickPopupAndWaitForClose(popup, "#visible");
       const page = await ext.context.newPage();
       await page.goto(server.url("sticky.html"));
       await ext.context.grantPermissions(["clipboard-read"], { origin: new URL(page.url()).origin });

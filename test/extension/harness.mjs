@@ -91,6 +91,18 @@ export async function openPopup(ext) {
   return popup;
 }
 
+// A real toolbar popup keeps the capture tab active. On Linux a pointer click
+// can focus our separate popup window instead. Use the button's native click
+// so the worker still sees the tab that received the activeTab grant.
+export async function clickPopupAndWaitForClose(popup, selector) {
+  const button = popup.locator(selector);
+  await button.waitFor({ state: "visible" });
+  await Promise.all([
+    popup.waitForEvent("close"),
+    button.evaluate((element) => element.click()),
+  ]);
+}
+
 export function requestCapture(popup, mode = "full") {
   return popup.evaluate(
     (m) =>
