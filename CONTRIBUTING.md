@@ -58,6 +58,10 @@ two promotional images in `docs/web-store/`. Keep `docs/Longshot Editor Example.
 in sync with `01-annotate.png` for older npm releases that link to that path.
 The separate `node tools/readme-shot.mjs` demo writes `docs/editor.png`.
 
+The support button is the blue image from [Ko-fi’s creator kit](https://more.ko-fi.com/brand-assets).
+Keep it as a static link. If the destination changes, update the README,
+`.github/FUNDING.yml` and the npm `funding` URL together.
+
 ## Pull requests
 
 Keep changes scoped. Match the existing dark UI (cream primary, no extra

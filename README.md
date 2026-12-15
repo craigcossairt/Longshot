@@ -220,7 +220,7 @@ Leave out private information and screenshots.
 
 ## Support Longshot
 
-If Longshot saves you time, you can [leave a tip on Ko-fi](https://ko-fi.com/craigcossairt).
+<a href="https://ko-fi.com/craigcossairt"><img src="https://raw.githubusercontent.com/craigcossairt/Longshot/main/docs/ko-fi.avif" width="180" alt="Support Longshot on Ko-fi"></a>
 
 ## License
 
