@@ -218,6 +218,10 @@ Feedback opens a blank
 [GitHub issue](https://github.com/craigcossairt/Longshot/issues/new). Issues are public.
 Leave out private information and screenshots.
 
+## Support Longshot
+
+If Longshot saves you time, you can [leave a tip on Ko-fi](https://ko-fi.com/craigcossairt).
+
 ## License
 
 [MIT](https://github.com/craigcossairt/Longshot/blob/main/LICENSE)
