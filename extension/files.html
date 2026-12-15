@@ -14,6 +14,12 @@
         Longshot
       </a>
       <nav class="shell-nav">
+        <a href="recorder.html" title="Screen recorder and recordings" aria-label="Screen recorder and recordings">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" aria-hidden="true">
+            <rect x="2" y="5" width="14" height="14" rx="3" />
+            <path d="m16 10 6-3v10l-6-3" />
+          </svg>
+        </a>
         <a href="files.html" class="on" title="Files" aria-label="Files">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
@@ -30,6 +36,10 @@
       </nav>
     </header>
     <main>
+      <nav class="libraries" aria-label="Saved files">
+        <a href="files.html" aria-current="page">Screenshots</a>
+        <a href="recorder.html">Recordings</a>
+      </nav>
       <div class="toolbar">
         <h1>Files</h1>
         <div class="toolbar-actions">
@@ -61,6 +71,7 @@
         </table>
       </div>
     </main>
+    <script type="module" src="recorder-link.js"></script>
     <script type="module" src="files.js"></script>
   </body>
 </html>

@@ -1,5 +1,6 @@
 import { longshotHistoryGet } from "./history.js";
 import { DEFAULTS } from "./core/defaults.js";
+import { openRecorder } from "./recorder-link.js";
 
 const status = document.getElementById("status");
 const fullBtn = document.getElementById("full");
@@ -9,7 +10,30 @@ const regionBtn = document.getElementById("region");
 const progressWrap = document.getElementById("progressWrap");
 const progressFill = document.getElementById("progressFill");
 const progressBar = document.getElementById("progressBar");
-const captureControls = [fullBtn, visibleBtn, regionBtn, paneMode];
+const recordBtn = document.getElementById("record");
+const stopBtn = document.getElementById("stopRecording");
+const captureControls = [fullBtn, visibleBtn, regionBtn, paneMode, recordBtn];
+
+recordBtn.addEventListener("click", async () => {
+  try {
+    await openRecorder();
+    window.close();
+  } catch {
+    progressWrap.hidden = false;
+    status.textContent = "Could not open the recorder. Try again from Settings.";
+  }
+});
+
+chrome.runtime.sendMessage({ type: "LONGSHOT_RECORDING_STATUS" }).then((state) => {
+  if (!state?.active) return;
+  recordBtn.textContent = state.paused ? "Return to paused recording" : "Return to recording";
+  stopBtn.hidden = false;
+}).catch(() => { /* No recorder is open. */ });
+
+stopBtn.addEventListener("click", async () => {
+  await chrome.runtime.sendMessage({ type: "LONGSHOT_RECORDING_STOP" }).catch(() => {});
+  recordBtn.click();
+});
 
 async function showSavedMode() {
   const { captureOverflow, paneInPlace } = await chrome.storage.sync.get({

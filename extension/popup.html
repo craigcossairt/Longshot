@@ -58,6 +58,11 @@
       select { width: 100%; padding: 0 8px; font-weight: 400; }
       button:focus-visible, select:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
       button.primary { background: var(--primary); color: var(--primary-fg); border-color: var(--primary); }
+      #record { display: flex; align-items: center; justify-content: center; gap: 8px; }
+      #record::before { content: ""; width: 9px; height: 9px; background: #ed7262; border-radius: 50%; }
+      #stopRecording { color: #f5aca3; }
+      .local { color: #aba9a4; font-size: 12px; margin: 4px 0 0; line-height: 1.45; }
+      .local a { color: var(--primary); text-underline-offset: 2px; }
       button:disabled, select:disabled { opacity: 0.55; cursor: default; }
       button {
         transition: transform 160ms ease, opacity 160ms ease, background-color 160ms ease;
@@ -123,6 +128,9 @@
       <button class="primary" id="full">Capture full page</button>
       <button id="visible">Visible viewport</button>
       <button id="region">Select an area</button>
+      <button id="record">Record screen</button>
+      <button id="stopRecording" hidden>Stop recording</button>
+      <p class="local"><a href="files.html" target="_blank" rel="noopener">Files</a> saves screenshots with page titles and URLs on this device.</p>
     </div>
     <div id="progressWrap" hidden>
       <div class="progress" role="progressbar" aria-label="Capture progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="progressBar">

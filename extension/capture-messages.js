@@ -24,7 +24,7 @@ function explain(message) {
     }
   }
   // Do not display a raw element path, even for an unfamiliar engine message.
-  if (/Tiled capture| — | > |:nth-|\\|\b\d+(?:\.\d+)?px\b/.test(message)) return missing;
+  if (/Tiled capture| — | > |:nth-|\\|\b\d+(?:\.\d+)?px\b|^[a-z][\w-]*[.#][\w-]/.test(message)) return missing;
   return message;
 }
 

@@ -6,12 +6,12 @@
 
 Capture a long page, a single feed, or a dashboard with several scrolling
 columns. Longshot keeps sticky headers once and can expand each panel where
-it sits. Captures stay local.
+it sits. The extension also records a tab, window, or screen. Captures stay local.
 
 Two ways to run it, one capture engine behind both:
 
-- **Browser extension** for Chrome and Brave, driven by hand. Capture, crop,
-  annotate, copy, download, or save as PDF. See [Install](#install-unpacked).
+- **Browser extension** for Chrome and Brave. Record a video or take a
+  screenshot to crop, annotate, copy or export. See [Install](#install-unpacked).
 - **Headless CLI** (`@craigcossairt/longshot`) for scripts, CI, and coding
   agents. See [CLI](#cli-optional).
 
@@ -24,6 +24,7 @@ There is no website to run.
 ## What it does
 
 - Full page, visible viewport, or drag to select an area
+- Screen recording with optional shared audio and microphone, pause, playback, and WebM download
 - Sticky headers hidden after the first tile so they are not repeated
 - Capture one scrolling list or all independent panes, including stacked panels
 - Editor: crop, pen, highlighter, shapes, text, stamps, redact, undo/redo, and zoom (fit to width, 15–200%)
@@ -78,6 +79,26 @@ nested or overlapping list cannot be included. If you skip the editor, look
 for **!** on the toolbar. Live data can change between tiles. A complete result
 means the requested scroll area was covered, with no guarantee that all rows
 represent the same instant.
+
+### Record a tab, window, or screen
+
+1. Choose **Record screen** in the toolbar menu. With one-click capture on,
+   use the video camera in Settings or open **Files → Recordings**.
+2. Leave both sound options off for a silent recording. To narrate, check
+   **Microphone**. For tab or system sound, check **Tab or system audio**
+   and enable sound in Chrome's picker when offered.
+3. Choose **Start recording** and select what to share in the browser.
+   Keep the recorder tab open. Pause and resume there. While paused the
+   source is still shared with Longshot.
+4. Choose **Stop recording** in the recorder or toolbar menu, or stop sharing
+   in Chrome. Play the result, **Download WebM** or delete it. The recording
+   stays in this profile until deleted. If the tab closes unexpectedly,
+   previously saved portions may be available as a partial recording.
+
+The recorder is part of the browser extension. It uses a fresh sharing
+prompt each time and follows the browser's available sources and audio options.
+Screenshot resizing, automatic downloads and the 50-image limit apply only
+to screenshots.
 
 ## CLI (optional)
 
@@ -163,11 +184,12 @@ and clipboard keep their full resolution.
 
 ## Privacy
 
-Starting in version 1.10.2, the toolbar or shortcut grants access to just the
-selected tab. Longshot no longer requests access to all sites or other tabs.
-Files keeps up to 50 recent captures with their page titles, addresses, notes
-and editable originals in this browser profile. Preferences can sync through
-Chrome. See the [extension privacy policy](PRIVACY.md). Feedback opens a blank
+The toolbar or shortcut grants temporary access to the selected tab for
+screenshots. Files keeps up to 50 recent screenshots with their page titles,
+addresses, notes and editable originals in this browser profile. Screen
+recordings and any audio you choose stay in a separate local library.
+Preferences can sync through Chrome. See the [extension privacy policy](PRIVACY.md).
+Feedback opens a blank
 [GitHub issue](https://github.com/craigcossairt/Longshot/issues/new). Issues are public.
 Leave out private information and screenshots.
 

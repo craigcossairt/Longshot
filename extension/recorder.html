@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Longshot screen recorder</title>
+    <link rel="icon" type="image/png" href="icons/icon48.png" />
+    <link rel="stylesheet" href="shell.css" />
+    <link rel="stylesheet" href="recorder.css" />
+  </head>
+  <body data-state="ready">
+    <header class="shell">
+      <a class="brand" href="files.html" target="_blank" rel="noopener">
+        <img src="icons/icon48.png" alt="" />
+        Longshot
+      </a>
+      <nav class="shell-nav">
+        <a href="files.html" target="_blank" rel="noopener" title="Files" aria-label="Files">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+            <path d="M3 3v5h5" />
+            <path d="M12 7v5l4 2" />
+          </svg>
+        </a>
+        <a href="options.html" target="_blank" rel="noopener" title="Settings" aria-label="Settings">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" />
+            <circle cx="12" cy="12" r="3" />
+          </svg>
+        </a>
+      </nav>
+    </header>
+    <main>
+      <nav class="libraries" aria-label="Saved files">
+        <a href="files.html">Screenshots</a>
+        <a href="recorder.html" aria-current="page" id="current">Recordings</a>
+      </nav>
+      <div class="heading">
+        <h1>Screen recorder</h1>
+        <button id="new" hidden>New recording</button>
+      </div>
+      <div class="layout">
+        <section aria-label="Screen recorder">
+          <div id="stage">
+            <div id="intro">
+              <svg viewBox="0 0 110 82" fill="none" aria-hidden="true">
+                <rect x="3" y="3" width="85" height="56" rx="7" fill="#1c1d20" stroke="#9a9c98" stroke-width="2" />
+                <path d="M3 17h85" stroke="#636664" stroke-width="1.5" />
+                <path d="M12 10h1m5 0h1m5 0h1" stroke="#b4b7af" stroke-width="3" stroke-linecap="round" />
+                <rect x="33" y="29" width="73" height="49" rx="6" fill="#292b30" stroke="#d2d6d0" stroke-width="2.5" />
+                <circle cx="69.5" cy="53.5" r="13" stroke="#f27765" stroke-width="2" />
+                <circle cx="69.5" cy="53.5" r="8" fill="#f27765"/>
+              </svg>
+              <h2 id="prompt">Record a tab, window, or screen</h2>
+              <p id="introText">Recording starts when you choose what to share in Chrome.</p>
+            </div>
+            <div id="timer" hidden>
+              <span id="sessionState" role="status"></span>
+              <div id="elapsed" role="timer">00:00</div>
+              <p id="source"></p>
+            </div>
+            <video id="playback" hidden controls playsinline preload="auto" aria-label="Recording preview"></video>
+          </div>
+          <div class="controls" id="setup">
+            <label><input id="sharedAudio" type="checkbox" /> Tab or system audio</label>
+            <label><input id="microphone" type="checkbox" /> Microphone</label>
+            <button id="start" class="primary" disabled>Start recording</button>
+          </div>
+          <div class="controls" id="transport" hidden>
+            <button id="pause">Pause</button>
+            <button id="stop" class="primary">Stop recording</button>
+          </div>
+          <div class="controls" id="review" hidden>
+            <div id="details"></div>
+            <button id="delete">Delete</button>
+            <button id="download" class="primary">Download WebM</button>
+          </div>
+          <p id="status" role="status"></p>
+          <p id="hint">To include tab or system sound, also enable it in Chrome’s picker where available. Only share content you have permission to record.</p>
+        </section>
+        <aside aria-labelledby="historyTitle">
+          <h2 id="historyTitle">On this device</h2>
+          <p id="noClips" hidden>Your recordings will appear here.</p>
+          <ul id="clips"></ul>
+          <p id="retention">Recordings stay in this browser until you delete them. Longshot never uploads them.</p>
+        </aside>
+      </div>
+    </main>
+    <script type="module" src="recorder.js"></script>
+  </body>
+</html>

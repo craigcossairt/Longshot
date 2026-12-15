@@ -25,15 +25,20 @@ export async function serveFixtures() {
 }
 
 // The extension runs only in Chromium (not branded Chrome, which ignores --load-extension).
-export async function launchExtension({ dpr = 1 } = {}) {
+export async function launchExtension({ dpr = 1, recordTabTitle, recordTabAudio = false } = {}) {
   const ext = join(root, "extension");
   const context = await chromium.launchPersistentContext("", {
     headless: true,
     channel: "chromium",
+    // Chromium's global mute switch also silences the recorded tab. The
+    // audio fixture suppresses local playback on that one stream instead.
+    ...(recordTabAudio && recordTabTitle ? { ignoreDefaultArgs: ["--mute-audio"] } : {}),
     viewport: { width: 800, height: 600 },
     // A real device scale, not Playwright's emulated one: captureVisibleTab ignores
     // emulation and would return 1x tiles.
-    args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`, `--force-device-scale-factor=${dpr}`],
+    args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`, `--force-device-scale-factor=${dpr}`,
+      // Only select a named fixture tab in this fresh headless browser, never a desktop or a window.
+      ...(recordTabTitle ? [`--auto-select-tab-capture-source-by-title=${recordTabTitle}`] : [])],
   });
   let [worker] = context.serviceWorkers();
   if (!worker) worker = await context.waitForEvent("serviceworker");

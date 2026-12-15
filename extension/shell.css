@@ -53,3 +53,13 @@ body {
   color: var(--fg);
 }
 .shell-nav svg { width: 18px; height: 18px; }
+.libraries { display: flex; gap: 22px; margin-bottom: 20px; border-bottom: 1px solid var(--border); }
+.libraries a {
+  color: #a6a59e;
+  font-size: 14px;
+  text-decoration: none;
+  padding: 6px 0 12px;
+  border-bottom: 2px solid transparent;
+}
+.libraries a:hover, .libraries [aria-current] { color: var(--fg); }
+.libraries [aria-current] { border-bottom-color: var(--primary); }

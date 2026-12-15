@@ -262,6 +262,8 @@ button.ghost {
   background: transparent;
 }
 
+.note a { color: var(--primary); text-underline-offset: 2px; }
+
 button:disabled {
   opacity: 0.5;
   cursor: default;
