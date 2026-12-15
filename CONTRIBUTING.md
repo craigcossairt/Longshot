@@ -33,6 +33,25 @@ It prefers dependencies cached by `npm ci`, fetching registry metadata when a
 fresh runner needs it. The Playwright version stays pinned to the release lockfile.
 Use the extension Playwright harness for behavioral browser checks; no website
 dev server or app build is required. Save review screenshots in `screenshots/`.
+For capture tests, use `openPopup(ext)` or `clickAction(ext)` after navigating
+the active tab. These invoke Chromium's toolbar action, which grants temporary
+access to that tab. Opening the popup URL alone does not grant access.
+
+## Chrome Web Store package
+
+Run the checks above on a clean, committed revision. From the repository root,
+create the upload directly from the tracked extension tree. This puts
+`manifest.json` at the archive root, uses forward slashes on Windows, and
+excludes local files and the CLI.
+
+```
+node -e "require('node:fs').mkdirSync('artifacts', {recursive: true})"
+git -c core.autocrlf=false archive --format=zip -o artifacts/longshot-extension.zip HEAD:extension
+```
+
+Verify the unzipped extension before uploading. Check the version in
+`extension/manifest.json` against the last store upload. The npm package has
+its own version and release process.
 
 Editor screenshot: `node tools/readme-shot.mjs` writes `docs/editor.png`. The
 README shows `docs/Longshot Editor Example.png`, an annotated copy updated by hand.

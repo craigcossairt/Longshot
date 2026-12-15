@@ -48,9 +48,37 @@ export async function launchExtension({ dpr = 1 } = {}) {
   return { context, worker, extUrl };
 }
 
-// Opens popup.html in its own unfocused window, so the capture targets the
-// active tab of the main window as it would from the toolbar.
-export async function openPopup({ context, worker, extUrl }) {
+// Invoke the actual toolbar action so Chromium grants activeTab to the selected
+// tab. Opening popup.html directly does not count as a user invocation.
+export async function clickAction({ context, worker, extUrl }) {
+  const client = await context.browser().newBrowserCDPSession();
+  try {
+    const { targetInfos } = await client.send("Target.getTargets", { filter: [{ type: "tab" }] });
+    const tab = targetInfos.find((target) => target.embedderData?.tabActive);
+    if (!tab) throw new Error("No active tab for the Longshot action");
+    const popup = await worker.evaluate(() => chrome.action.getPopup({}));
+    await client.send("Extensions.triggerAction", { id: new URL(worker.url()).host, targetId: tab.targetId });
+    if (!popup) return; // One-click capture runs directly in the service worker.
+    // Playwright does not expose Chrome's transient toolbar popup as a Page.
+    // Close it before opening the same UI in a controllable window below.
+    for (let i = 0; i < 100; i++) {
+      const pages = await client.send("Target.getTargets");
+      const view = pages.targetInfos.find((p) => p.type === "page" && p.url === extUrl("popup.html"));
+      if (view) {
+        await client.send("Target.closeTarget", { targetId: view.targetId });
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    throw new Error("Longshot toolbar popup did not open");
+  } finally {
+    await client.detach();
+  }
+}
+
+export async function openPopup(ext) {
+  await clickAction(ext);
+  const { context, worker, extUrl } = ext;
   const pending = context.waitForEvent("page", (p) => p.url().includes("popup.html"));
   await worker.evaluate((url) => chrome.windows.create({ url, type: "popup", focused: false }), extUrl("popup.html"));
   const popup = await pending;

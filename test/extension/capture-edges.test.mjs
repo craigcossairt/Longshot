@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { bindOverflowCapture, OVERFLOW_POLICY } from "../../extension/core/overflow.js";
 import { installHideSession, HIDE_POLICY } from "../../extension/core/suppress.js";
-import { currentCapture, launchExtension, openPopup, requestCapture, samplePixels, serveFixtures, setSettings } from "./harness.mjs";
+import { clickAction, currentCapture, launchExtension, openPopup, requestCapture, samplePixels, serveFixtures, setSettings } from "./harness.mjs";
 
 let server;
 before(async () => { server = await serveFixtures(); });
@@ -77,6 +77,7 @@ describe("capture boundary and modal classification", { timeout: 180000 }, () =>
         });
         const opts = { top: false, bottom: true, barsOnly: true, anchor: { x: 80, y: 50, w: 600, h: 500 } };
         if (fallback) {
+          await clickAction(ext);
           await ext.worker.evaluate(async ({ url, opts }) => {
             const tab = (await chrome.tabs.query({})).find((tab) => tab.url === url);
             await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["content.js"] });
