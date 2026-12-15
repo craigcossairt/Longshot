@@ -53,8 +53,10 @@ Verify the unzipped extension before uploading. Check the version in
 `extension/manifest.json` against the last store upload. The npm package has
 its own version and release process.
 
-Editor screenshot: `node tools/readme-shot.mjs` writes `docs/editor.png`. The
-README shows `docs/Longshot Editor Example.png`, an annotated copy updated by hand.
+The README shared by GitHub and npm uses the five Chrome Web Store screenshots and
+two promotional images in `docs/web-store/`. Keep `docs/Longshot Editor Example.png`
+in sync with `01-annotate.png` for older npm releases that link to that path.
+The separate `node tools/readme-shot.mjs` demo writes `docs/editor.png`.
 
 ## Pull requests
 

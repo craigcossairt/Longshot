@@ -1,48 +1,43 @@
 # Longshot
 
-<p>
-  <img src="https://raw.githubusercontent.com/craigcossairt/Longshot/main/extension/icons/icon128.png" alt="Longshot icon" width="72" height="72" />
-</p>
+Capture a whole web page, a single feed, or a dashboard with several scrolling
+columns. Longshot can expand each panel in place and show sticky headers just once.
 
-Capture a long page, a single feed, or a dashboard with several scrolling
-columns. Longshot keeps sticky headers once and can expand each panel where
-it sits. The extension also records a tab, window, or screen. Captures stay local.
+[Install for Chrome or Brave](#install-unpacked) · [Record your screen](#record-a-tab-window-or-screen) · [CLI and API](#cli-optional) · [Privacy](#privacy)
 
-Two ways to run it, one capture engine behind both:
-
-- **Browser extension** for Chrome and Brave. Record a video or take a
-  screenshot to crop, annotate, copy or export. See [Install](#install-unpacked).
-- **Headless CLI** (`@craigcossairt/longshot`) for scripts, CI, and coding
-  agents. See [CLI](#cli-optional).
-
-There is no website to run.
-
-<p>
-  <img src="https://raw.githubusercontent.com/craigcossairt/Longshot/main/docs/Longshot%20Editor%20Example.png" alt="Longshot editor example" width="1100" />
-</p>
+<picture>
+  <source media="(max-width: 520px)" srcset="https://raw.githubusercontent.com/craigcossairt/Longshot/main/docs/web-store/small-promo.png">
+  <img src="https://raw.githubusercontent.com/craigcossairt/Longshot/main/docs/web-store/marquee.png" width="100%" alt="A mountain lake framed by Longshot’s capture selection">
+</picture>
 
 ## What it does
 
-- Full page, visible viewport, or drag to select an area
-- Screen recording with optional shared audio and microphone, pause, playback, and WebM download
-- Sticky headers hidden after the first tile so they are not repeated
-- Capture one scrolling list or all independent panes, including stacked panels
-- Editor: crop, pen, highlighter, shapes, text, stamps, redact, undo/redo, and zoom (fit to width, 15–200%)
-- Redact draws an opaque box. Exports, copies and bundles contain only the box, never what it covers.
-  The editable original stays in this browser's Files, so you can undo or move the box later.
-  There is no blur or pixelate, because both can leave covered text readable.
-- Export PNG, JPEG, WebP, or PDF (AVIF only where the browser can encode it; current Chrome cannot)
-- Files page for recent captures: a note on each capture, and search by title, page address or note
-- Copy in Files: one capture copies as itself; several copy as one image, each under a numbered
-  caption with its title and note, ready to paste into a chat. The clipboard holds one image, so
-  very tall selections are refused; use Export bundle for those.
-- Export bundle: select captures in Files to save them as one folder of numbered images plus an
-  `index.md` that lists each file with its page and note. Point a coding agent at the folder to work
-  through all of them in one go. The bundle goes to your chosen folder or a Downloads subfolder.
-- Optional one-click toolbar capture
-- Optional skip-the-editor path that copies to the clipboard (or downloads)
-- Keyboard shortcut: Alt+Shift+L captures the full page
-- Optional CLI for unattended / agent captures (`cli/`)
+- **Browser extension** — Take and edit screenshots, or record a tab, window,
+  or screen. Longshot saves your captures locally.
+- **Node.js CLI and API** — Automate screenshots, compare them with a baseline,
+  or capture a page in an existing Playwright session. Screen recording is
+  available in the extension only.
+
+Try the CLI with Node.js 22 or newer and Chrome installed.
+
+```sh
+npx @craigcossairt/longshot --url https://example.com --full-page --out capture.png
+```
+
+### Annotate a screenshot
+
+Press **Alt+Shift+L** to capture a full page. In the editor, crop the image,
+highlight a passage, circle a detail, draw an arrow, or add text and stamps.
+Copy the result or save it as PNG, JPEG, WebP, or PDF.
+
+![Longshot editor with a circled sunrise time and an arrow pointing from the note “Meet at the lake”](https://raw.githubusercontent.com/craigcossairt/Longshot/main/docs/web-store/01-annotate.png)
+
+Zoom to fit the page or choose a scale from 15% to 200%. Undo and redo
+let you revise your annotations before exporting.
+
+**Redact** covers sensitive details with a solid box in copies and exports.
+The editable original stays in **Files** so you can move or undo the box.
+Delete the saved screenshot to remove that original.
 
 ## Install (unpacked)
 
@@ -58,9 +53,20 @@ replace the files in the same extension folder and reload Longshot in the
 browser's extension manager. Keep the existing installation for access to its
 local history. Refresh any Longshot tabs left open during the update.
 
+### Choose an area
+
+Choose **Visible viewport** for everything currently on screen. For a smaller
+capture, choose **Select an area** and drag around the part you want.
+Press **Esc** to cancel.
+
+![A selection box around the Ember Pass illustration, leaving the other two cards outside the capture](https://raw.githubusercontent.com/craigcossairt/Longshot/main/docs/web-store/04-area.png)
+
 ### Capture a dashboard
 
-The popup lets you override the saved setting for one **Full page** capture.
+Choose how to handle scrolling panels in the toolbar menu, then click
+**Capture full page**. The choice applies to this capture only.
+
+![Longshot highlights three separately scrolling columns on a project board so you can pick one to expand](https://raw.githubusercontent.com/craigcossairt/Longshot/main/docs/web-store/03-scroll.png)
 
 | Choice | Result |
 | --- | --- |
@@ -70,8 +76,8 @@ The popup lets you override the saved setting for one **Full page** capture.
 | Expand all panes | Expand visible, independent lists in their original columns. Each panel moves down to make room for the one above it. |
 
 To make **Expand all panes** the default, enable both **Scroll overflow panes**
-and **Lengthen panes in place** in Settings. Choose **Visible viewport** for a
-single shot of exactly what's on screen, including iframes at their current sizes.
+and **Lengthen panes in place** in Settings. **Visible viewport** leaves
+embedded frames and panels at their current sizes.
 
 Longshot rechecks the page size while capturing. The editor and Files flag
 partial captures if content keeps growing, a section is unreachable, or a
@@ -91,18 +97,36 @@ represent the same instant.
    Keep the recorder tab open. Pause and resume there. While paused the
    source is still shared with Longshot.
 4. Choose **Stop recording** in the recorder or toolbar menu, or stop sharing
-   in Chrome. Play the result, **Download WebM** or delete it. The recording
-   stays in this profile until deleted. If the tab closes unexpectedly,
-   previously saved portions may be available as a partial recording.
+   in Chrome. Play the result, choose **Download WebM**, or delete it.
+   If the tab closes unexpectedly, Longshot may be able to recover the
+   part it already saved.
 
-The recorder is part of the browser extension. It uses a fresh sharing
-prompt each time and follows the browser's available sources and audio options.
-Screenshot resizing, automatic downloads and the 50-image limit apply only
-to screenshots.
+![A saved tab recording open in Longshot’s video player with playback controls and a Download WebM button](https://raw.githubusercontent.com/craigcossairt/Longshot/main/docs/web-store/02-record.png)
+
+The browser asks what to share each time. Audio options depend on the source
+and operating system. Recordings stay in **Files → Recordings** until you
+delete them. The 50-image limit applies only to screenshots.
+
+### Organize and share screenshots
+
+Open **Files → Screenshots** to search by title, address, or note. Select
+one or more screenshots to copy, download, or export together.
+
+![Longshot Files showing saved screenshots, notes, and three selections ready to export](https://raw.githubusercontent.com/craigcossairt/Longshot/main/docs/web-store/05-files.png)
+
+- **Copy** puts one screenshot on the clipboard as is. Select several to
+  combine them into one image with numbered captions, titles, and notes.
+- **Export bundle** saves numbered images and an `index.md` with their
+  page links and notes. Use this for selections too tall for the clipboard.
+  The bundle goes to your chosen folder or a Downloads subfolder.
+- **Settings** lets you enable one-click toolbar capture or skip the editor
+  and copy or download each screenshot automatically.
 
 ## CLI (optional)
 
-Package: `@craigcossairt/longshot`. The command is `longshot`.
+Install [@craigcossairt/longshot](https://www.npmjs.com/package/@craigcossairt/longshot)
+for the `longshot` command and the JavaScript API. The CLI uses your installed
+Chrome by default.
 
 ```
 npm install -g @craigcossairt/longshot
@@ -125,7 +149,7 @@ Compare a baseline with `--strict`, customize the changed-cell tolerance with
 `--threshold`, or check exact pixels in a rectangle with `--check-region`.
 Add `--diff changes.png` for a highlighted image. For a set of URLs and screen
 sizes, `--batch` reuses a browser and writes a results manifest.
-See [cli/README.md](cli/README.md) for examples and exit codes.
+See [cli/README.md](https://github.com/craigcossairt/Longshot/blob/main/cli/README.md) for examples and exit codes.
 
 ### API: capture a page your script already holds
 
@@ -147,7 +171,7 @@ await browser.close();
 ```
 
 `captureFullPage` is an alias. The page must be Chromium; it may come from your
-own Playwright install. See [cli/README.md](cli/README.md#api-capture-a-page-you-already-hold).
+own Playwright install. See [cli/README.md](https://github.com/craigcossairt/Longshot/blob/main/cli/README.md#api-capture-a-page-you-already-hold).
 
 ### Signed-in pages without a debug port
 
@@ -155,7 +179,7 @@ The CLI can start signed in from a Playwright storage-state file instead of
 attaching over `--cdp`, which leaves a debugging port open to every local
 process: `longshot --url … --storage-state state.json`. The file's contents
 are never printed, and an unreadable file stops the run instead of capturing
-signed out. Details in [cli/README.md](cli/README.md#signed-in-pages-without-a-debug-port).
+signed out. Details in [cli/README.md](https://github.com/craigcossairt/Longshot/blob/main/cli/README.md#signed-in-pages-without-a-debug-port).
 
 ### Guards
 
@@ -174,10 +198,11 @@ to catch this, or use the default tiled engine to scroll that panel.
 
 In the API, `beforeScreenshot(page, info)` runs at the final viewport size
 so you can wait for a chart to finish drawing. See the
-[grow options](cli/README.md#grow-options-in-the-api).
+[grow options](https://github.com/craigcossairt/Longshot/blob/main/cli/README.md#grow-options-in-the-api).
 
 ## Image quality
 
+Longshot also supports AVIF export when the browser can encode it.
 Downloading an unchanged capture preserves its original bytes. Edited
 images and PDFs honor the capture's file-size limit. The editable source
 and clipboard keep their full resolution.
@@ -188,11 +213,11 @@ The toolbar or shortcut grants temporary access to the selected tab for
 screenshots. Files keeps up to 50 recent screenshots with their page titles,
 addresses, notes and editable originals in this browser profile. Screen
 recordings and any audio you choose stay in a separate local library.
-Preferences can sync through Chrome. See the [extension privacy policy](PRIVACY.md).
+Preferences can sync through Chrome. See the [extension privacy policy](https://github.com/craigcossairt/Longshot/blob/main/PRIVACY.md).
 Feedback opens a blank
 [GitHub issue](https://github.com/craigcossairt/Longshot/issues/new). Issues are public.
 Leave out private information and screenshots.
 
 ## License
 
-[MIT](LICENSE)
+[MIT](https://github.com/craigcossairt/Longshot/blob/main/LICENSE)
