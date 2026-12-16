@@ -3,7 +3,7 @@
 Capture a whole web page, a single feed, or a dashboard with several scrolling
 columns. Longshot can expand each panel in place and show sticky headers just once.
 
-[Install for Chrome or Brave](#install-unpacked) · [Record your screen](#record-a-tab-window-or-screen) · [CLI and API](#cli-optional) · [Privacy](#privacy)
+[Install from the Chrome Web Store](https://chromewebstore.google.com/detail/longshot/gkaoeipigooogdfefdpnllcaejbejlgj) · [Record your screen](#record-a-tab-window-or-screen) · [CLI and API](#cli-optional) · [Privacy](#privacy)
 
 <picture>
   <source media="(max-width: 520px)" srcset="https://raw.githubusercontent.com/craigcossairt/Longshot/main/docs/web-store/small-promo.png">
@@ -39,19 +39,27 @@ let you revise your annotations before exporting.
 The editable original stays in **Files** so you can move or undo the box.
 Delete the saved screenshot to remove that original.
 
-## Install (unpacked)
+## Install in Chrome or Brave
+
+[Install Longshot from the Chrome Web Store](https://chromewebstore.google.com/detail/longshot/gkaoeipigooogdfefdpnllcaejbejlgj).
+Pin Longshot to the toolbar for quick access to screenshots and screen recording.
+Right-click the icon and choose **Options** to set the file format and save
+folder, skip the editor, or include inner frames and scrolling panes. With
+one-click capture enabled, clicking the icon starts a capture immediately.
+
+### Install unpacked
+
+To run Longshot from source or test local changes, use Developer mode.
 
 1. Clone this repo or [download and unzip the source](https://github.com/craigcossairt/Longshot/archive/refs/heads/main.zip).
 2. Open `chrome://extensions` or `brave://extensions`.
 3. Turn on Developer mode.
 4. Choose **Load unpacked** and select the `extension/` folder containing `manifest.json`.
 
-Right-click the toolbar icon → **Options** for format, folder, one-click
-capture, skip-the-editor, inner frames, and overflow panes. If one-click is
-on, the icon starts a capture directly. To update an unpacked installation,
-replace the files in the same extension folder and reload Longshot in the
-browser's extension manager. Keep the existing installation for access to its
-local history. Refresh any Longshot tabs left open during the update.
+To update an unpacked installation, replace the files in the same extension
+folder and reload Longshot in the browser's extension manager. Keep the
+existing installation for access to its local history. Refresh any Longshot
+tabs left open during the update.
 
 ### Choose an area
 
