@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Longshot",
-  "version": "1.11.0",
+  "version": "1.12.0",
   "description": "Capture full pages and scrolling dashboards, annotate screenshots, or record a tab, window, or screen. Save everything locally.",
   "action": {
     "default_title": "Capture this page",
