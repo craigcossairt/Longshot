@@ -30,7 +30,9 @@ it("ends a pause early only once the page and its network are quiet", async () =
     return performance.now() - started;
   };
   let release;
-  const held = new Promise((done) => { release = done; });
+  let held;
+  const hold = () => { held = new Promise((done) => { release = done; }); };
+  hold();
   try {
     await page.route("http://fast.test/**", async (route) => {
       if (route.request().url().endsWith("/held")) await held;
@@ -46,6 +48,15 @@ it("ends a pause early only once the page and its network are quiet", async () =
     await page.waitForLoadState("networkidle");
     assert.ok(await timed(quiet, 5000) < 2500);
 
+    // Opened on a page that had already gone idle, before a new watch.
+    quiet.stop();
+    hold();
+    await Promise.all([page.waitForRequest("**/held"), page.evaluate(() => { fetch("/held"); })]);
+    const later = watchForQuiet(page);
+    for (let i = 0; i < 3; i++) assert.ok(await timed(later, 150) >= 140);
+    release();
+    assert.ok(await timed(later, 5000) < 2500);
+
     // An image that never loads uses the whole pause, then leaves nothing running.
     await page.route("http://fast.test/stuck.png", () => {});
     await page.evaluate(() => {
@@ -56,12 +67,12 @@ it("ends a pause early only once the page and its network are quiet", async () =
       window.asked = 0;
       window.requestAnimationFrame = (callback) => { window.asked += 1; return real(callback); };
     });
-    assert.ok(await timed(quiet, 200) >= 190);
+    assert.ok(await timed(later, 200) >= 190);
     const asked = await page.evaluate(() => window.asked);
     assert.ok(asked > 0);
     await page.waitForTimeout(100);
     assert.equal(await page.evaluate(() => window.asked), asked);
-    quiet.stop();
+    later.stop();
   } finally {
     release();
     await page.close();

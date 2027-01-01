@@ -392,8 +392,8 @@ function delay(ms) {
  * For --fast: ends a fixed pause early once the page has stopped changing.
  * The pause stays the upper limit, so a page that never goes quiet is captured
  * with the usual timing. Work the page delays with a timer cannot be seen.
- * Requests from before the watch cannot be listed either, so the first pause
- * and every pause until the network has gone idle run in full.
+ * The first pause, and every pause until the network has gone idle once, runs
+ * in full. Requests a caller's page opened after that are looked up.
  */
 export function watchForQuiet(page) {
   let first = true;
@@ -405,6 +405,13 @@ export function watchForQuiet(page) {
   const events = [["request", add], ["requestfinished", remove], ["requestfailed", remove]];
   const watching = typeof page.on === "function" && typeof page.off === "function";
   if (watching) for (const [event, listener] of events) page.on(event, listener);
+  // Playwright 1.56 and later list a page's recent requests.
+  if (typeof page.requests === "function") {
+    page.requests().then((requests) => requests.forEach((request) => {
+      add(request);
+      request.response().then((response) => response?.finished()).catch(() => {}).finally(() => remove(request));
+    }), () => {});
+  }
   return {
     async wait(ms) {
       if (first || !idle) {
