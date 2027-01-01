@@ -57,6 +57,10 @@ it("ends a pause early only once the page and its network are quiet", async () =
     release();
     assert.ok(await timed(later, 5000) < 2500);
 
+    // Playwright before 1.56 cannot list requests, so nothing is shortened.
+    const older = watchForQuiet({ evaluate: page.evaluate.bind(page), on() {}, off() {}, waitForLoadState: async () => {} });
+    for (let i = 0; i < 3; i++) assert.ok(await timed(older, 150) >= 140);
+
     // An image that never loads uses the whole pause, then leaves nothing running.
     await page.route("http://fast.test/stuck.png", () => {});
     await page.evaluate(() => {

@@ -393,20 +393,21 @@ function delay(ms) {
  * The pause stays the upper limit, so a page that never goes quiet is captured
  * with the usual timing. Work the page delays with a timer cannot be seen.
  * The first pause, and every pause until the network has gone idle once, runs
- * in full. Requests a caller's page opened after that are looked up.
+ * in full. Requests a caller's page opened after that are looked up; where
+ * Playwright cannot list them (before 1.56), no pause is shortened.
  */
 export function watchForQuiet(page) {
   let first = true;
-  let idle = typeof page.waitForLoadState !== "function";
-  if (!idle) page.waitForLoadState("networkidle", { timeout: 0 }).then(() => { idle = true; }, () => {});
+  let idle = false;
+  const listed = typeof page.requests === "function";
+  if (listed) page.waitForLoadState("networkidle", { timeout: 0 }).then(() => { idle = true; }, () => {});
   const open = new Set();
   const add = (request) => open.add(request);
   const remove = (request) => open.delete(request);
   const events = [["request", add], ["requestfinished", remove], ["requestfailed", remove]];
   const watching = typeof page.on === "function" && typeof page.off === "function";
   if (watching) for (const [event, listener] of events) page.on(event, listener);
-  // Playwright 1.56 and later list a page's recent requests.
-  if (typeof page.requests === "function") {
+  if (listed) {
     page.requests().then((requests) => requests.forEach((request) => {
       add(request);
       request.response().then((response) => response?.finished()).catch(() => {}).finally(() => remove(request));
