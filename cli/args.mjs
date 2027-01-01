@@ -98,6 +98,7 @@ export function parseArgs(argv) {
     waitTimeout: WAIT_TIMEOUT_DEFAULT,
     allowHosts: [],
     wholeShell: false,
+    fast: false,
     growMax: GROW_MAX_DEFAULT,
     panes: "auto",
     paneSelector: null,
@@ -139,6 +140,10 @@ export function parseArgs(argv) {
     }
     if (arg === "--whole-shell") {
       options.wholeShell = true;
+      continue;
+    }
+    if (arg === "--fast") {
+      options.fast = true;
       continue;
     }
     if (arg === "--require-complete") {
@@ -314,6 +319,9 @@ export function parseArgs(argv) {
   if (options.wholeShell && !(options.fullPage && options.engine === "tiled")) {
     return fail("--whole-shell needs --full-page with the tiled engine");
   }
+  if (options.fast && !(options.fullPage && options.engine === "tiled")) {
+    return fail("--fast needs --full-page with the tiled engine");
+  }
   if (options.engine === "grow" && !options.fullPage) return fail("--engine grow needs --full-page");
   if (growMaxSet && options.engine !== "grow") return fail("--grow-max applies only to --engine grow");
   const paneError = paneOptionsError(options);
@@ -358,6 +366,8 @@ Options:
                               grow enlarges the viewport until the page or pane hides nothing,
                               then takes one screenshot (for pages that redraw on scroll).
   --grow-max <px>             Height cap for --engine grow (default ${GROW_MAX_DEFAULT}). Warns when reached.
+  --fast                      Shorten the pauses between tiles when the page stops changing early.
+                              Tiled full pages only. Leave it off for pages that load on a delay.
   --whole-shell               Expand scrolling panels in place. Alias of --panes all for tiled.
   --panes auto|preserve|all   For full pages, detect a main pane, keep the layout, or expand all.
                               Use tiled. Grow also accepts all.

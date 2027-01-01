@@ -88,12 +88,15 @@
     const maxY = Math.max(0, root.scrollHeight - window.innerHeight);
     const tx = Math.min(Math.max(0, x), maxX);
     const ty = Math.min(Math.max(0, y), maxY);
+    await globalThis.__longshotEffects?.lookahead(tx, ty);
+    if (generation !== scrollGeneration) return { x: window.scrollX, y: window.scrollY };
     for (let i = 0; i < 6; i++) {
       scrollInstant(tx, ty);
       await waitFrames(2);
       if (generation !== scrollGeneration) break;
       if (Math.abs(window.scrollX - tx) < 1 && Math.abs(window.scrollY - ty) < 1) break;
     }
+    if (generation === scrollGeneration) globalThis.__longshotEffects?.settle();
     return { x: window.scrollX, y: window.scrollY };
   }
 
@@ -279,6 +282,7 @@
       case "LONGSHOT_MEASURE": {
         const original = { x: scrollX, y: scrollY };
         injectCaptureCss();
+        globalThis.__longshotEffects?.prepare();
         if (msg.expandFrames) expandFrames();
         sendResponse({ ...measure(), original, plan: session.plan({ mode: msg.mode }) });
         break;
@@ -314,6 +318,7 @@
         if (msg.type === "LONGSHOT_RESET") session?.finish();
         else session?.reset();
         if (msg.type === "LONGSHOT_RESET") {
+          globalThis.__longshotEffects?.reset();
           while (restores.length) restores.pop()();
         }
         if ((!active || msg.type === "LONGSHOT_RESET") && Number.isFinite(msg.x) && Number.isFinite(msg.y)) {

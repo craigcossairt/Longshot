@@ -1,4 +1,5 @@
 import {
+  EFFECTS_POLICY,
   HIDE_POLICY,
   OVERFLOW_POLICY,
   bindOverflowCapture,
@@ -10,6 +11,7 @@ import {
   fitFileSize,
   fitLimits,
   installHideSession,
+  installScrollEffects,
   limitScale,
   mimeFor,
   stitch,
@@ -188,6 +190,11 @@ async function ensureContent(tabId) {
     target: { tabId },
     func: bindOverflowCapture,
     args: [OVERFLOW_POLICY],
+  });
+  await chrome.scripting.executeScript({
+    target: { tabId },
+    func: installScrollEffects,
+    args: [EFFECTS_POLICY],
   });
 }
 

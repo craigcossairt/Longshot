@@ -12,12 +12,14 @@ import {
   paintLayout,
   visibleCoverage,
   DEFAULTS,
+  EFFECTS_POLICY,
   HIDE_POLICY,
   OVERFLOW_POLICY,
   bindOverflowCapture,
   filename,
   fitFileSize,
   installHideSession,
+  installScrollEffects,
   jpegToPdfBlob,
   limitScale,
   mimeFor,
@@ -386,7 +388,86 @@ function delay(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+/**
+ * For --fast: ends a fixed pause early once the page has stopped changing.
+ * The pause stays the upper limit, so a page that never goes quiet is captured
+ * with the usual timing. Work the page delays with a timer cannot be seen.
+ * The first pause, and every pause until the network has gone idle once, runs
+ * in full. Requests a caller's page opened after that are looked up; where
+ * Playwright cannot list them (before 1.56), no pause is shortened.
+ */
+export function watchForQuiet(page) {
+  let first = true;
+  let idle = false;
+  const listed = typeof page.requests === "function";
+  if (listed) page.waitForLoadState("networkidle", { timeout: 0 }).then(() => { idle = true; }, () => {});
+  const open = new Set();
+  const add = (request) => open.add(request);
+  const remove = (request) => open.delete(request);
+  const events = [["request", add], ["requestfinished", remove], ["requestfailed", remove]];
+  const watching = typeof page.on === "function" && typeof page.off === "function";
+  if (watching) for (const [event, listener] of events) page.on(event, listener);
+  if (listed) {
+    page.requests().then((requests) => requests.forEach((request) => {
+      add(request);
+      request.response().then((response) => response?.finished()).catch(() => {}).finally(() => remove(request));
+    }), () => {});
+  }
+  return {
+    async wait(ms) {
+      if (first || !idle) {
+        first = false;
+        return delay(ms);
+      }
+      const end = Date.now() + ms;
+      for (let left = ms; left > 0; left = end - Date.now()) {
+        await page.evaluate((limit) => new Promise((resolve) => {
+          let still = 0;
+          let frame = 0;
+          const observer = new MutationObserver(() => { still = 0; });
+          observer.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+          const finish = () => {
+            observer.disconnect();
+            clearTimeout(timer);
+            cancelAnimationFrame(frame);
+            resolve();
+          };
+          const timer = setTimeout(finish, limit);
+          const loading = () => [...document.images].some((img) => {
+            if (img.complete) return false;
+            const r = img.getBoundingClientRect();
+            return r.bottom > 0 && r.top < innerHeight;
+          });
+          const moving = () => document.getAnimations().some((a) => a.timeline === document.timeline &&
+            a.playState === "running" && Number.isFinite(a.effect?.getComputedTiming().endTime));
+          const check = () => {
+            still = loading() || moving() ? 0 : still + 1;
+            if (still > 2) finish();
+            else frame = requestAnimationFrame(check);
+          };
+          frame = requestAnimationFrame(check);
+        }), left);
+        if (!open.size) return;
+        await delay(Math.min(20, Math.max(0, end - Date.now())));
+      }
+    },
+    stop() {
+      if (watching) for (const [event, listener] of events) page.off(event, listener);
+    },
+  };
+}
+
 async function tiledFullPage(page, settings, options) {
+  const quiet = options.fast ? watchForQuiet(page) : null;
+  try {
+    return await captureTiles(page, settings, options, quiet ? quiet.wait : delay);
+  } finally {
+    quiet?.stop();
+  }
+}
+
+async function captureTiles(page, settings, options, pause) {
+  await page.evaluate(() => globalThis.__longshotEffects.prepare());
   const dim = await measure(page);
   const mode = options.overflow === false ? "preserve" : options.paneSelector ? "selected"
     : options.wholeShell ? "all" : options.panes || "auto";
@@ -395,7 +476,7 @@ async function tiledFullPage(page, settings, options) {
   if (plan.error) throw captureError(`${plan.error}: ${options.paneSelector}`, plan.invalid ? EXIT.ARGS : EXIT.TARGET);
   let active = false;
   const result = await captureLayout({
-    dim, mode, plan, delay, keepFrame: mode !== "auto", expandHint: "Use --panes all to include it.",
+    dim, mode, plan, delay: pause, keepFrame: mode !== "auto", expandHint: "Use --panes all to include it.",
     activate: (index, modal) => {
       active = true;
       return page.evaluate(({ index, modal }) => globalThis.__longshotOverflow.activate(index, modal), { index, modal });
@@ -404,8 +485,10 @@ async function tiledFullPage(page, settings, options) {
     measure: () => active ? page.evaluate(() => globalThis.__longshotOverflow.measurePane()) : measure(page),
     scroll: (x, y) => page.evaluate(async ({ x, y }) => {
       if (globalThis.__longshotOverflow.active()) return globalThis.__longshotOverflow.scroll(x, y);
+      await globalThis.__longshotEffects.lookahead(x, y);
       window.scrollTo({ left: x, top: y, behavior: "instant" });
       await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+      globalThis.__longshotEffects.settle();
       return { x: window.scrollX, y: window.scrollY };
     }, { x, y }),
     hideChrome: (opts) => page.evaluate((opts) => globalThis.__longshotHide.hide(opts), opts),
@@ -860,8 +943,10 @@ async function cleanup(page, state) {
   }
   if (state.touched) {
     await Promise.resolve().then(() => page.evaluate(() => {
+      try { globalThis.__longshotEffects?.reset(); } catch { /* page navigated */ }
       try { globalThis.__longshotOverflow?.finish(); } catch { /* page navigated */ }
       try { globalThis.__longshotHide?.reset(); } catch { /* page navigated */ }
+      delete globalThis.__longshotEffects;
       delete globalThis.__longshotOverflow;
       delete globalThis.__longshotHide;
     })).catch(() => {});
@@ -1021,6 +1106,7 @@ async function capturePageNow(page, options, settings) {
       state.touched = true;
       await page.evaluate(installHideSession, HIDE_POLICY);
       await page.evaluate(bindOverflowCapture, policy);
+      if (options.engine !== "native" && options.engine !== "grow") await page.evaluate(installScrollEffects, EFFECTS_POLICY);
     }
 
     if (settings.outputIsPdf) settings = { ...settings, pdfTitle: await page.title() || "Page" };

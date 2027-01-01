@@ -59,6 +59,9 @@ function normalizeOptions(input) {
   if (o.wholeShell && !(fullPage && engine === "tiled")) {
     throw captureError("wholeShell needs a full-page tiled capture", EXIT.ARGS);
   }
+  if (o.fast && !(fullPage && engine === "tiled")) {
+    throw captureError("fast needs a full-page tiled capture", EXIT.ARGS);
+  }
   const paneError = paneOptionsError({ ...o, panes: o.panes ?? "auto", fullPage, engine });
   if (paneError) {
     // Translate the common CLI validation messages to the public option names.
@@ -87,6 +90,7 @@ function normalizeOptions(input) {
     region: o.region == null ? null : { x: o.region.x, y: o.region.y, w: o.region.w, h: o.region.h },
     engine,
     overflow: o.overflow !== false,
+    fast: Boolean(o.fast),
     format,
     maxBytes: o.maxBytes ?? 0,
     out: o.out ?? null,
