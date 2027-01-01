@@ -1,0 +1,13 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Late reveal</title>
+<style>
+  body { margin: 0; background: #fff; }
+  #tall { height: 2600px; background: rgb(20, 140, 60); opacity: 0.1; }
+  #tall.shown { opacity: 1; }
+</style>
+<div id="tall"></div>
+<script>
+  const at = Number(new URLSearchParams(location.search).get("at"));
+  addEventListener("scroll", () => { if (scrollY > at) document.querySelector("#tall").classList.add("shown"); });
+</script>

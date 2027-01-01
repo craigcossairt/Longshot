@@ -24,7 +24,8 @@ export const EFFECTS_POLICY = {
  *   each element where it sits nearest the middle of the screen.
  * - settle() runs once the page is back at y. It freezes elements in that
  *   look, but only those which depend on scroll position alone: they must look
- *   the same on both visits to y. Reveals, carousels and transitions do not.
+ *   the same on both visits to y, and on both visits to the position that
+ *   look came from. Reveals, carousels and transitions do not.
  *
  * Serializable page installer. Must not close over module bindings — Chrome
  * executeScript and Playwright page.evaluate drop closures.
@@ -190,6 +191,8 @@ export function installScrollEffects(policy) {
     }
   }
 
+  const same = (a, b) => Object.keys({ ...a, ...b }).every((key) => alike(a[key], b[key]));
+
   function sample(y) {
     visible((el, rect, style) => {
       const values = look(el, style);
@@ -198,8 +201,11 @@ export function installScrollEffects(policy) {
       const distance = tall ? Math.max(0, rect.top, innerHeight - rect.bottom)
         : Math.abs(rect.top + rect.height / 2 - innerHeight / 2);
       const record = records.get(el);
-      if (!record) {
-        records.set(el, { last: values, varied: new Set(), at: new Map([[y, values]]), best: values, distance });
+      const earlier = record?.at.get(y);
+      // A different look at the same position was not the scroll's doing.
+      // Forget what came before it.
+      if (!record || (earlier && !same(earlier, values))) {
+        records.set(el, { last: values, varied: new Set(), at: new Map([[y, values]]), best: values, bestY: y, confirmed: false, distance });
         return;
       }
       for (const key of new Set([...Object.keys(values), ...Object.keys(record.last)])) {
@@ -209,12 +215,37 @@ export function installScrollEffects(policy) {
       }
       record.last = values;
       record.at.set(y, values);
-      if (distance < record.distance - 0.5) Object.assign(record, { best: values, distance });
+      if (distance < record.distance - 0.5) Object.assign(record, { best: values, bestY: y, confirmed: false, distance });
     });
   }
 
   async function lookahead(x, y) {
     if (maxScroll() < 1) return;
+    const run = generation;
+    await survey(x, y);
+    if (run === generation) await confirm(x);
+  }
+
+  // On the way back, look again where each element was at its best. One that
+  // was only waiting to be revealed looks different now, and is left alone.
+  async function confirm(x) {
+    const run = generation;
+    const stops = new Set();
+    for (const record of records.values()) if (record.varied.size && !record.confirmed) stops.add(record.bestY);
+    for (const at of [...stops].sort((a, b) => b - a)) {
+      jump(x, at);
+      await frames(2);
+      if (run !== generation) return;
+      visible((el, rect, style) => {
+        const record = records.get(el);
+        if (!record?.varied.size || record.confirmed || record.bestY !== at) return;
+        if (same(record.best, look(el, style))) record.confirmed = true;
+        else records.delete(el);
+      });
+    }
+  }
+
+  async function survey(x, y) {
     const run = generation;
     const started = performance.now();
     const end = Math.min(maxScroll(), y + innerHeight);
@@ -242,7 +273,7 @@ export function installScrollEffects(policy) {
     // First sign of an effect: go over this stretch again in finer steps.
     if (moving && !wasMoving) {
       cursor = -1;
-      await lookahead(x, y);
+      await survey(x, y);
     }
   }
 
@@ -267,9 +298,11 @@ export function installScrollEffects(policy) {
       const record = records.get(el);
       const first = record?.at.get(y);
       if (!record?.varied.size || !first) return;
-      if (rect.bottom <= 0 || rect.top >= innerHeight) return;
-      const now = look(el, style);
-      if (!Object.keys({ ...first, ...now }).every((key) => alike(first[key], now[key]))) return;
+      if (!same(first, look(el, style))) {
+        records.delete(el);
+        return;
+      }
+      if (!record.confirmed || rect.bottom <= 0 || rect.top >= innerHeight) return;
       ready.push([el, [...record.varied].filter((key) => record.best[key] != null).map((key) => [key, record.best[key]])]);
     });
     for (const [el, values] of ready) {

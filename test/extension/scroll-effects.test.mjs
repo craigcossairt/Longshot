@@ -48,6 +48,25 @@ describe("scroll-linked pages", { timeout: 120000 }, () => {
     }
   });
 
+  it("does not hold a one-time reveal in its hidden look", async () => {
+    const ext = await launchExtension();
+    try {
+      const page = await ext.context.newPage();
+      // Taller than the screen, and revealed part-way through the first look ahead
+      // or between two tiles, so its hidden look is the first one recorded.
+      for (const at of [100, 700]) {
+        const url = server.url(`late-reveal.html?at=${at}`);
+        const out = join(tmp, `reveal-${at}.png`);
+        const shot = await capture({ out, url, fullPage: true, viewport: { width: 800, height: 600 }, channel: "chromium" });
+        assert.equal(shot.height, 2600);
+        const pixels = await samplePixels(page, `data:image/png;base64,${readFileSync(out).toString("base64")}`, [700, 1300, 1900, 2500]);
+        assert.deepEqual(pixels, Array(4).fill(GREEN), `revealed at ${at}`);
+      }
+    } finally {
+      await ext.context.close();
+    }
+  });
+
   for (const fast of [false, true]) {
     it(`gives the command line the same picture${fast ? " with --fast" : ""}`, async () => {
       const out = join(tmp, `${fast}.png`);

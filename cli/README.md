@@ -171,7 +171,8 @@ compared.
 The tiled engine pauses after each scroll so lazy content can arrive.
 `--fast` (`fast: true` in the API) ends each pause early once the page has
 stopped changing: no DOM changes, running transitions, loading images on
-screen or open requests. The usual pause stays the upper limit. It is off by
+screen or open requests. The usual pause stays the upper limit, and is used in
+full until the network has gone idle once. It is off by
 default because content a page adds later from a timer cannot be seen coming.
 
 ## Pages with scroll animations

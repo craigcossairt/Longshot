@@ -392,8 +392,13 @@ function delay(ms) {
  * For --fast: ends a fixed pause early once the page has stopped changing.
  * The pause stays the upper limit, so a page that never goes quiet is captured
  * with the usual timing. Work the page delays with a timer cannot be seen.
+ * Requests from before the watch cannot be listed either, so the first pause
+ * and every pause until the network has gone idle run in full.
  */
-function watchForQuiet(page) {
+export function watchForQuiet(page) {
+  let first = true;
+  let idle = typeof page.waitForLoadState !== "function";
+  if (!idle) page.waitForLoadState("networkidle", { timeout: 0 }).then(() => { idle = true; }, () => {});
   const open = new Set();
   const add = (request) => open.add(request);
   const remove = (request) => open.delete(request);
@@ -402,15 +407,21 @@ function watchForQuiet(page) {
   if (watching) for (const [event, listener] of events) page.on(event, listener);
   return {
     async wait(ms) {
+      if (first || !idle) {
+        first = false;
+        return delay(ms);
+      }
       const end = Date.now() + ms;
       for (let left = ms; left > 0; left = end - Date.now()) {
         await page.evaluate((limit) => new Promise((resolve) => {
           let still = 0;
+          let frame = 0;
           const observer = new MutationObserver(() => { still = 0; });
           observer.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
           const finish = () => {
             observer.disconnect();
             clearTimeout(timer);
+            cancelAnimationFrame(frame);
             resolve();
           };
           const timer = setTimeout(finish, limit);
@@ -424,9 +435,9 @@ function watchForQuiet(page) {
           const check = () => {
             still = loading() || moving() ? 0 : still + 1;
             if (still > 2) finish();
-            else requestAnimationFrame(check);
+            else frame = requestAnimationFrame(check);
           };
-          requestAnimationFrame(check);
+          frame = requestAnimationFrame(check);
         }), left);
         if (!open.size) return;
         await delay(Math.min(20, Math.max(0, end - Date.now())));

@@ -3,6 +3,7 @@ import { after, before, it } from "node:test";
 import { chromium } from "playwright";
 import { captureOnPage } from "../../cli/api.mjs";
 import { parseArgs } from "../../cli/args.mjs";
+import { watchForQuiet } from "../../cli/page-capture.mjs";
 
 const channel = process.env.LONGSHOT_CHANNEL || "chrome";
 let browser;
@@ -19,6 +20,52 @@ it("accepts --fast only for tiled full pages, and leaves it off by default", asy
   const page = await browser.newPage();
   await assert.rejects(captureOnPage(page, { fast: true, engine: "grow" }), /fast needs a full-page tiled capture/);
   await page.close();
+});
+
+it("ends a pause early only once the page and its network are quiet", async () => {
+  const page = await browser.newPage();
+  const timed = async (quiet, ms) => {
+    const started = performance.now();
+    await quiet.wait(ms);
+    return performance.now() - started;
+  };
+  let release;
+  const held = new Promise((done) => { release = done; });
+  try {
+    await page.route("http://fast.test/**", async (route) => {
+      if (route.request().url().endsWith("/held")) await held;
+      return route.fulfill({ contentType: "text/html", body: "<p>Quiet</p>" });
+    });
+    await page.goto("http://fast.test/");
+    // Asked for before the watch starts, and still open.
+    await page.evaluate(() => { fetch("/held"); });
+    const quiet = watchForQuiet(page);
+    assert.ok(await timed(quiet, 150) >= 140);
+    assert.ok(await timed(quiet, 150) >= 140);
+    release();
+    await page.waitForLoadState("networkidle");
+    assert.ok(await timed(quiet, 5000) < 2500);
+
+    // An image that never loads uses the whole pause, then leaves nothing running.
+    await page.route("http://fast.test/stuck.png", () => {});
+    await page.evaluate(() => {
+      const img = new Image(50, 50);
+      img.src = "/stuck.png";
+      document.body.append(img);
+      const real = window.requestAnimationFrame.bind(window);
+      window.asked = 0;
+      window.requestAnimationFrame = (callback) => { window.asked += 1; return real(callback); };
+    });
+    assert.ok(await timed(quiet, 200) >= 190);
+    const asked = await page.evaluate(() => window.asked);
+    assert.ok(asked > 0);
+    await page.waitForTimeout(100);
+    assert.equal(await page.evaluate(() => window.asked), asked);
+    quiet.stop();
+  } finally {
+    release();
+    await page.close();
+  }
 });
 
 it("still waits for content that loads on scroll with --fast", async () => {
