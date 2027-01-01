@@ -116,7 +116,7 @@ What `captureOnPage(page, options)` promises:
 
 Optional settings include `fullPage` (default `true`), `selector`, `region`,
 `panes` (`"auto"`, `"preserve"`, `"all"`), `paneSelector`, `requireComplete`,
-`engine` (`"tiled"`, `"native"`, `"grow"`), `wholeShell`, `growMax`,
+`engine` (`"tiled"`, `"native"`, `"grow"`), `wholeShell`, `fast`, `growMax`,
 `growMinHidden` and `beforeScreenshot` (both for `engine: "grow"`, see
 below), `overflow`, `format`, `maxBytes`, `out`, `url`, `viewport`, `wait`
 (a delay in ms, a selector, or an array of them, run in order), `waitStable`,
@@ -165,6 +165,24 @@ follows a different element. Baselines written by 1.5.0 and earlier have
 neither field; they still compare on everything else, and the output carries
 a `notes` entry (also printed to stderr) saying the new fields were not
 compared.
+
+## Faster captures: `--fast`
+
+The tiled engine pauses after each scroll so lazy content can arrive.
+`--fast` (`fast: true` in the API) ends each pause early once the page has
+stopped changing: no DOM changes, running transitions, loading images on
+screen or open requests. The usual pause stays the upper limit. It is off by
+default because content a page adds later from a timer cannot be seen coming.
+
+## Pages with scroll animations
+
+Before each tile, the tiled engine scrolls one screen ahead and back. Anything
+that moves, fades or scales purely with the scroll position is held as it
+looks nearest the middle of the screen, so headings and pictures are not cut
+where two tiles meet. Large sticky pictures appear once, in place. If a section
+is taller only to keep such a picture pinned, by less than one screen, that
+empty space is closed and the image is that much shorter than the page.
+Everything is put back afterwards.
 
 ## App shells: `--whole-shell` and `--engine grow`
 

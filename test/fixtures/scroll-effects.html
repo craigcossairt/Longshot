@@ -1,0 +1,39 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Scroll effects</title>
+<style>
+  body { margin: 0; background: #fff; }
+  .stage { position: relative; height: 750px; }
+  .pinned { position: sticky; top: 0; height: 450px; background: rgb(200, 40, 40); }
+  .pinned i { position: absolute; top: 200px; left: 0; width: 100%; height: 40px; background: rgb(40, 40, 200); }
+  .gap { height: 300px; }
+  .row { height: 300px; }
+  /* Slides and grows into place from the page script's scroll position. */
+  .linked { height: 100px; background: rgb(20, 140, 60); opacity: calc(0.2 + 0.8 * var(--in, 0));
+    transform: translateY(calc((1 - var(--in, 0)) * 120px)); transition: transform 0.2s; }
+  /* Revealed once by class, which scroll position alone cannot explain. */
+  .reveal { height: 100px; background: rgb(120, 20, 140); opacity: 0; }
+  .reveal.shown { opacity: 1; }
+</style>
+<section class="stage" id="hero"><div class="pinned"><i></i></div></section>
+<div class="row"><div class="linked"></div></div>
+<div class="row"><div class="reveal"></div></div>
+<div class="row"><div class="linked"></div></div>
+<section class="stage" id="second"><div class="pinned"><i></i></div></section>
+<div class="row"><div class="linked"></div></div>
+<div class="row"></div>
+<script>
+  const linked = [...document.querySelectorAll(".linked")];
+  function paint() {
+    for (const el of linked) {
+      const top = el.parentElement.getBoundingClientRect().top;
+      el.style.setProperty("--in", Math.max(0, Math.min(1, (innerHeight - top) / (innerHeight * 0.5))).toFixed(4));
+    }
+  }
+  addEventListener("scroll", () => requestAnimationFrame(paint));
+  paint();
+  const seen = new IntersectionObserver((entries) => {
+    for (const e of entries) if (e.isIntersecting) e.target.classList.add("shown");
+  }, { rootMargin: "0px 0px -20% 0px" });
+  document.querySelectorAll(".reveal").forEach((el) => seen.observe(el));
+</script>

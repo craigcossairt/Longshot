@@ -1,5 +1,6 @@
 export { positions } from "./measure.js";
 export { HIDE_POLICY, shouldHide, installHideSession } from "./suppress.js";
+export { EFFECTS_POLICY, installScrollEffects } from "./effects.js";
 export { stitch } from "./stitch.js";
 export { captureLayout, paneCoverage, visibleCoverage } from "./panes.js";
 export { fitLayout, layoutAtScale, paintLayout } from "./layout.js";

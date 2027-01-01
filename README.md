@@ -197,6 +197,13 @@ signed out. Details in [cli/README.md](https://github.com/craigcossairt/Longshot
   DOM and scroller sizes have stopped changing. Exit 6 if the page never
   settles, instead of capturing it half drawn.
 
+### Pages with scroll animations
+
+Full-page captures settle headings, cards and pictures that move with the
+scroll position, and show large sticky pictures once. The CLI's `--fast`
+option shortens the pauses between tiles on pages that load promptly. See
+[the CLI notes](https://github.com/craigcossairt/Longshot/blob/main/cli/README.md#pages-with-scroll-animations).
+
 ### Pages that redraw while scrolling
 
 Try `--engine grow --panes all` for a dashboard that redraws on scroll.
